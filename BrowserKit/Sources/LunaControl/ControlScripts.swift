@@ -69,13 +69,28 @@ public enum ControlScripts {
     /// expression's value as JSON. `eval` because that is what gives a
     /// statement list a value; a page whose policy forbids it gets the code
     /// run as a function body instead, where only `return` gives one.
+    /// `eval` runs a script, where top-level `await` is a syntax error, so
+    /// code that uses it runs again inside an async function: first as one
+    /// expression, whose value is returned, then as a body, where only
+    /// `return` gives one.
     public static let javascript = """
     let value;
     try {
       value = (0, eval)(args.code);
     } catch (error) {
-      if (!(error instanceof EvalError)) throw error;
-      value = new Function(args.code)();
+      if (error instanceof SyntaxError && /\\bawait\\b/.test(args.code)) {
+        // ponytail: a statement list with await returns only what it returns; finding its last
+        // expression's value needs a parser, add one if agents keep leaving out the return.
+        try {
+          value = (0, eval)('(async () => (' + args.code + '\\n))()');
+        } catch (inner) {
+          if (!(inner instanceof SyntaxError)) throw inner;
+          value = (0, eval)('(async () => {' + args.code + '\\n})()');
+        }
+      } else {
+        if (!(error instanceof EvalError)) throw error;
+        value = new Function(args.code)();
+      }
     }
     if (value instanceof Promise) value = await value;
     if (value === undefined) return 'undefined';

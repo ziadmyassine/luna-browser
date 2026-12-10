@@ -51,7 +51,7 @@ extension ControlScripts {
         const risks = new Set();
         let el;
         try {
-          el = args.op === 'click' ? target(args) : args.ref ? element(args.ref) : document.activeElement;
+          el = args.op === 'click' ? target(args) : args.ref ? element(args.ref) : focusedElement();
         } catch (error) {
           // The call itself will fail on the same missing element and say so.
           return JSON.stringify({ risks: [] });
