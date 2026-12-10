@@ -186,6 +186,9 @@ extension ControlScripts {
         }
         return { x: args.x, y: args.y };
       };
+      // A field focused in an open shadow root (Flutter web's) shows on the document as the root's host.
+      const focusedElement = (el = document.activeElement) => el?.shadowRoot?.activeElement
+        ? focusedElement(el.shadowRoot.activeElement) : el;
       const editable = el => el && (el.isContentEditable
         || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image'].includes(el.type))
         || el.tagName === 'TEXTAREA');
@@ -214,7 +217,7 @@ extension ControlScripts {
           metaKey: mods.has('cmd') || mods.has('meta'), ctrlKey: mods.has('ctrl') || mods.has('control'),
           altKey: mods.has('alt') || mods.has('option'), shiftKey: mods.has('shift')
         };
-        const el = document.activeElement || document.body;
+        const el = focusedElement() || document.body;
         const proceed = el.dispatchEvent(new KeyboardEvent('keydown', init));
         if (proceed && init.key.length === 1 && !init.metaKey && !init.ctrlKey) {
           el.dispatchEvent(new KeyboardEvent('keypress', init));
@@ -342,7 +345,7 @@ extension ControlScripts {
         },
     \(inputOperations)
         type(args) {
-          const el = args.ref ? element(args.ref) : document.activeElement;
+          const el = args.ref ? element(args.ref) : focusedElement();
           if (!editable(el)) throw new Error('Nothing that takes text has focus. Pass the ref of a text field.');
           if (args.ref) {
             el.focus();
@@ -354,7 +357,7 @@ extension ControlScripts {
         },
         key(args) {
           for (const combo of args.keys.split(' ').filter(Boolean)) press(combo);
-          return 'Pressed ' + args.keys + (document.activeElement ? '; focus is on ' + describe(document.activeElement) : '');
+          return 'Pressed ' + args.keys + (focusedElement() ? '; focus is on ' + describe(focusedElement()) : '');
         },
         scroll(args) {
           if (args.ref) {
@@ -362,7 +365,7 @@ extension ControlScripts {
             el.scrollIntoView({ block: 'center', behavior: 'instant' });
             return 'Scrolled ' + describe(el) + ' into view.';
           }
-          const box = args.x !== undefined ? scrollable(document.elementFromPoint(args.x, args.y)) : scrollable(document.activeElement);
+          const box = args.x !== undefined ? scrollable(document.elementFromPoint(args.x, args.y)) : scrollable(focusedElement());
           const step = 100 * args.amount;
           const dx = args.direction === 'left' ? -step : args.direction === 'right' ? step : 0;
           const dy = args.direction === 'up' ? -step : args.direction === 'down' ? step : 0;

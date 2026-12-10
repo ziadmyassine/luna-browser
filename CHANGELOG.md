@@ -5,6 +5,11 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-10
+
+- **An agent's script can `await`** (Luna Control's `javascript`): code with a top-level `await`, such as waiting a moment before reading the page, failed with a syntax error. It now runs; a single expression returns its value, and a longer script returns what it `return`s.
+- **An agent can type into Flutter web's text fields** (Luna Control's `type` and `key`): a field focused inside a shadow root, as Flutter web's are, read as "Nothing that takes text has focus". Luna now follows open shadow roots to the focused field.
+
 ## 0.4.6 — 2026-11-23
 
 ### 2026-11-22

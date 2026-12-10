@@ -300,3 +300,34 @@ struct ControlScriptsTests {
         return String(match.1)
     }
 }
+
+/// Kept out of the struct's body, which is at SwiftLint's length limit.
+extension ControlScriptsTests {
+
+    /// Top-level `await` is a syntax error to `eval`; it runs as an async
+    /// function instead, an expression's value returned and a body's `return`.
+    @Test func javascriptAcceptsTopLevelAwait() async throws {
+        let webView = try await loaded()
+        func evaluate(_ code: String) async throws -> String? {
+            try await webView.callAsyncJavaScript(
+                ControlScripts.javascript, arguments: ["args": ["code": code]], in: nil, contentWorld: .page
+            ) as? String
+        }
+        #expect(try await evaluate("await Promise.resolve(document.title)") == "\"Form\"")
+        #expect(try await evaluate("await new Promise(r => setTimeout(r, 10)); return 1 + 1") == "2")
+        #expect(try await evaluate("const s = 'await'; s") == "\"await\"")
+    }
+
+    /// Flutter web focuses an input inside a shadow root; the document reports
+    /// only the root's host as focused.
+    @Test func typeReachesTheFieldFocusedInsideAShadowRoot() async throws {
+        let webView = try await loaded("""
+        <html><body><div id="host"></div><script>
+          const field = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('input'));
+          field.focus();
+        </script></body></html>
+        """)
+        _ = try await run(webView, "type", ["text": "hej"])
+        #expect(try await webView.evaluateJavaScript("host.shadowRoot.querySelector('input').value") as? String == "hej")
+    }
+}

@@ -28,7 +28,7 @@ extension ControlScripts {
         // no field focused are its shortcuts. A frame passes unexamined: the
         // field is inside it, as in editors that type into an iframe.
         focusEnd(args) {
-          const el = args.ref ? element(args.ref) : document.activeElement;
+          const el = args.ref ? element(args.ref) : focusedElement();
           if (!editable(el) && el?.tagName !== 'IFRAME') {
             throw new Error(args.ref ? describe(el) + ' does not take text.'
               : 'Nothing that takes text has focus. Pass the ref of a text field.');
@@ -41,7 +41,7 @@ extension ControlScripts {
           return describe(el);
         },
         focused() {
-          return document.activeElement ? describe(document.activeElement) : '';
+          return focusedElement() ? describe(focusedElement()) : '';
         },
         hover(args) {
           const el = target(args);

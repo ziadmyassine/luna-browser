@@ -182,7 +182,7 @@ They can only close tabs in their own folder.
 | `screenshot` | PNG of the viewport at 1 px per CSS pixel. `scale` 0.1–1 shrinks it; after a scaled one, `click`, `hover`, `drag` and `scroll` points are read in that picture's pixels and mapped back until the next screenshot. `region` `[x0, y0, x1, y1]` (CSS pixels) zooms into part of the viewport and leaves the mapping alone |
 | `gif` | `action` `start` records the tab: a frame after each call that can change the page, with a red ring where a click, hover or drag pointed. `stop` pauses, `export` writes an animated GIF to `Control/Recordings/` in Luna's Application Support folder and returns its path. The newest 60 frames are kept, at most 800 px wide |
 | `viewport` | Lay one of the agent's own tabs out at `width` × `height` CSS pixels (320–3840 each), or back at the window's page size with neither. See *Viewport* |
-| `javascript` | Run code in the page and return the last value as JSON |
+| `javascript` | Run code in the page and return the last value as JSON; top-level `await` works |
 | `console_read` | Console output since Luna Control first touched the page (`pattern`, `only_errors`, `clear`) |
 | `network_read` | Requests since Luna Control first touched the tab, with headers and, with `include_bodies`, bodies. `pattern`, `clear`. See *Network log* |
 | `tab_close` | Close a tab in the agent's folder |
