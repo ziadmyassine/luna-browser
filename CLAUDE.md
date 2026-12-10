@@ -3,6 +3,8 @@
 Notes for anyone — person or agent — making changes here. Everything below is a
 rule the codebase already keeps; breaking one is a regression, not a variation.
 
+UI work: load the `my-design` skill before the first draft and run its `audit.js` on every rendered screen before showing Ziad.
+
 ## Buttons answer
 
 **Every button Luna draws responds to a hover *and* to a press.** If you add a
