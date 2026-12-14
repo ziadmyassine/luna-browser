@@ -34,6 +34,7 @@
 //
 
 import AppKit
+import BrowserKit
 import Foundation
 import WebKit
 
@@ -52,6 +53,10 @@ final class DownloadManager {
 
     /// Strong references to the per-download delegates. See trap 1.
     private var tasks: [ObjectIdentifier: DownloadTask] = [:]
+
+    /// Where unfinished downloads are kept across a quit or a crash. Nil in
+    /// tests that do not need it.
+    var persistence: DownloadPersistence?
 
     /// Any observer re-reads `items` and re-renders. Set by the list panel
     /// while it is open; nil the rest of the time, which is what keeps
@@ -127,8 +132,10 @@ final class DownloadManager {
         onChange?()
     }
 
-    private func adopt(_ download: WKDownload, for item: DownloadItem) {
-        let task = DownloadTask(manager: self, item: item, download: download)
+    /// - Parameter webView: one made only to carry this download, which
+    ///   nothing else would keep alive.
+    private func adopt(_ download: WKDownload, for item: DownloadItem, webView: WKWebView? = nil) {
+        let task = DownloadTask(manager: self, item: item, download: download, webView: webView)
         tasks[ObjectIdentifier(download)] = task
         download.delegate = task
     }
@@ -147,7 +154,16 @@ final class DownloadManager {
 
     func remove(_ item: DownloadItem) {
         items.removeAll { $0 === item }
+        forgetPartial(of: item)
         onChange?()
+    }
+
+    /// A row that goes before its file was whole takes its bytes with it, or
+    /// they sit in the Downloads folder as a `.lunadownload` nobody can open.
+    private func forgetPartial(of item: DownloadItem) {
+        guard item.state != .inProgress, item.state != .finished else { return }
+        persistence?.delete(item)
+        if let partial = item.partialURL { try? FileManager.default.removeItem(at: partial) }
     }
 
     /// §5.6: a private window's rows go when it does, and a file still coming
@@ -165,36 +181,123 @@ final class DownloadManager {
     /// history, and neither is another Space's list: the button is under the
     /// rows it clears.
     func clearCompleted(inSpace spaceID: UUID?) {
-        items.removeAll { $0.state != .inProgress && $0.spaceID == spaceID }
+        let cleared = items.filter { $0.state != .inProgress && $0.spaceID == spaceID }
+        items.removeAll { item in cleared.contains { $0 === item } }
+        cleared.forEach(forgetPartial(of:))
         onChange?()
     }
 
     /// Resume where the bytes stopped when the server allows it, otherwise
     /// re-issue the original request (§15.1a).
-    ///
-    /// Through the session the download came from, so it goes out with that
-    /// session's cookies: `WKDownload.webView` is weak and the tab may be cold
-    /// since, but resume data is self-contained and any of the session's live
-    /// web views can resume it. A session that has gone offers none.
     func retry(_ item: DownloadItem) {
-        guard item.canRetry,
-              let session = item.session,
-              let tab = session.activeTabID,
-              let webView = session.controller(for: tab)?.webView
-        else { return }
+        guard item.canRetry, let webView = resumingWebView(for: item) else { return }
+        let resumeData = resumableData(for: item)
+        if resumeData == nil {
+            guard item.request != nil else { return }
+            // Starting again writes a new file, so the old bytes go.
+            if let partial = item.partialURL { try? FileManager.default.removeItem(at: partial) }
+            item.discardResumeData()
+        }
         item.restart()
         onChange?()
+        let carrier = webView.window == nil ? webView : nil
         Task { @MainActor in
-            let download: WKDownload? = if let data = item.resumeData {
-                await webView.resumeDownload(fromResumeData: data)
+            let download: WKDownload? = if let resumeData {
+                await webView.resumeDownload(fromResumeData: resumeData)
             } else if let request = item.request {
                 await webView.startDownload(using: request)
             } else {
                 nil
             }
             guard let download else { return }
-            self.adopt(download, for: item)
+            self.adopt(download, for: item, webView: carrier)
+            if resumeData != nil {
+                self.tasks[ObjectIdentifier(download)]?.resumed()
+                self.persistence?.save(item)
+                self.onChange?()
+            }
         }
+    }
+
+    /// Every paused row, from the toast at launch.
+    func resumeAll() {
+        for item in items where item.state == .paused { retry(item) }
+    }
+
+    /// A web view whose cookies are those of the item's Space: one of its live
+    /// tabs, or one made off screen when the Space has none open. Spaces keep
+    /// separate jars, so the active tab's would send another account's
+    /// cookies. Nil once the item's session has gone.
+    func resumingWebView(for item: DownloadItem) -> WKWebView? {
+        guard let session = item.session else { return nil }
+        guard let spaceID = item.spaceID else {
+            return session.activeTabID.flatMap { session.controller(for: $0)?.webView }
+        }
+        let live = session.controllers.values.first { controller in
+            controller.webView != nil && session.tab(controller.id)?.spaceID == spaceID
+        }
+        if let webView = live?.webView { return webView }
+        return WebViewFactory.makeWebView(dataStore: session.dataStore(forSpace: spaceID))
+    }
+
+    /// The item's resume data pointed at its partial file, or nil when the
+    /// download has to start again: no data, no strong validator, the bytes
+    /// are gone, or the record no longer reads.
+    private func resumableData(for item: DownloadItem) -> Data? {
+        guard let data = item.resumeData,
+              ResumePolicy.decide(etag: item.etag, lastModified: item.lastModified) == .resume
+        else { return nil }
+        guard let partial = item.partialURL else { return data }
+        guard FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)),
+              var resume = try? DownloadResumeData(data)
+        else { return nil }
+        resume.point(at: partial)
+        return try? resume.data()
+    }
+
+    // MARK: - Quit and launch
+
+    /// Stops every live download keeping WebKit's resume data, and writes
+    /// it down, so the next launch can pick them up. For quitting only:
+    /// WebKit makes resume data on a cancel and nowhere else.
+    ///
+    /// Time-boxed, because a quit that waits on the network process is a
+    /// quit that hangs. A download that has not answered by then is left to
+    /// WebKit and comes back as stopped, which Retry starts again.
+    func flush(timeout: Duration = .seconds(2)) async {
+        let live = tasks.values.filter { !$0.item.isPrivate && $0.item.destination != nil }
+        for task in live {
+            task.pause { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
+        }
+        // `paused` takes each out of `tasks` as WebKit answers.
+        let deadline = ContinuousClock.now + timeout
+        while live.contains(where: { tasks[ObjectIdentifier($0.download)] != nil }), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        await persistence?.drain()
+    }
+
+    private func paused(_ task: DownloadTask, resumeData: Data?) {
+        tasks[ObjectIdentifier(task.download)] = nil
+        let item = task.item
+        let usable = ResumePolicy.decide(etag: item.etag, lastModified: item.lastModified) == .resume
+        item.pause(resumeData: usable ? resumeData : nil)
+        persistence?.save(item)
+        onChange?()
+    }
+
+    /// The rows the last run left, put back in the list. Paused ones wait for
+    /// Resume; the rest say they stopped.
+    @discardableResult
+    func restore(into session: BrowserSession) async -> [DownloadItem] {
+        guard let persistence else { return [] }
+        let known = Set(items.map(\.id))
+        let restored = await persistence.records()
+            .filter { !known.contains($0.id) }
+            .map { DownloadItem(record: $0, session: session) }
+        items.append(contentsOf: restored)
+        onChange?()
+        return restored
     }
 
     // MARK: - Called back by `DownloadTask`
@@ -221,14 +324,20 @@ final class DownloadManager {
     /// The destination is decided and the first byte is on its way. See
     /// `onBegin` for why this is not `begin`.
     fileprivate func started(_ item: DownloadItem) {
+        persistence?.save(item)
         onChange?()
         onBegin?(item)
     }
 
     fileprivate func finished(_ item: DownloadItem, download: WKDownload) {
         tasks[ObjectIdentifier(download)] = nil
-        item.finish()
+        if let partial = item.partialURL, let destination = item.destination {
+            item.finish(at: Self.moveIntoPlace(partial, to: destination))
+        } else {
+            item.finish()
+        }
         Self.quarantine(item)
+        persistence?.delete(item)
         onChange?()
         // §5: completion is the only thing that gets an announcement of its
         // own — a failure belongs in the list, not over the window. A list
@@ -238,13 +347,36 @@ final class DownloadManager {
     }
 
     fileprivate func failed(_ item: DownloadItem, download: WKDownload, error: any Error, resumeData: Data?) {
-        tasks[ObjectIdentifier(download)] = nil
+        // A download `flush` paused has already been dealt with.
+        guard tasks.removeValue(forKey: ObjectIdentifier(download)) != nil else { return }
         if Self.wasHandedOff(item, error: error) {
             remove(item)
             return
         }
         item.fail(error, resumeData: resumeData)
+        persistence?.save(item)
         onChange?()
+    }
+
+    /// The partial file renamed to the real one, under file coordination so
+    /// Finder and anything watching the folder see one move. A name taken
+    /// while the download ran gets Finder's next number. Should the move
+    /// fail, the file stays where it is rather than being lost.
+    private static func moveIntoPlace(_ partial: URL, to destination: URL) -> URL {
+        let manager = FileManager.default
+        let target = DownloadDestination.unique(destination) { manager.fileExists(atPath: $0.path(percentEncoded: false)) }
+        var landed = partial
+        var error: NSError?
+        NSFileCoordinator().coordinate(
+            writingItemAt: partial,
+            options: .forMoving,
+            writingItemAt: target,
+            options: .forReplacing,
+            error: &error
+        ) { from, to in
+            if (try? manager.moveItem(at: from, to: to)) != nil { landed = to }
+        }
+        return landed
     }
 
     /// A download cancelled before it had a file, which is not a failure:
@@ -305,13 +437,29 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
     private unowned let manager: DownloadManager
     let item: DownloadItem
     let download: WKDownload
+    /// See `DownloadManager.adopt`.
+    private let webView: WKWebView?
     private var progressObservation: NSKeyValueObservation?
 
-    init(manager: DownloadManager, item: DownloadItem, download: WKDownload) {
+    init(manager: DownloadManager, item: DownloadItem, download: WKDownload, webView: WKWebView?) {
         self.manager = manager
         self.item = item
         self.download = download
+        self.webView = webView
         super.init()
+    }
+
+    /// Picked up from resume data, which goes on writing where it wrote before.
+    func resumed() {
+        item.resumed(progress: download.progress)
+        observeProgress(download.progress)
+    }
+
+    /// Cancels keeping the resume data, for a quit.
+    func pause(_ done: @escaping @MainActor (Data?) -> Void) {
+        progressObservation?.invalidate()
+        progressObservation = nil
+        download.cancel { resumeData in done(resumeData) }
     }
 
     // MARK: Destination
@@ -339,10 +487,11 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
         guard let destination = await DownloadDestination.decide(name, ask: { name, folder in
             await Self.askWhereToSave(name, in: folder, window: window)
         }) else { return nil }
-        item.willWrite(to: destination, progress: download.progress)
+        let partial = DownloadDestination.partial(for: destination)
+        item.willWrite(to: destination, partial: partial, progress: download.progress, response: response)
         observeProgress(download.progress)
         manager.started(item)
-        return destination
+        return partial
     }
 
     private func confirmRisky(_ name: String) async -> Bool {

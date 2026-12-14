@@ -318,7 +318,7 @@ final class DownloadsPanelRowView: NSView {
             action.isHidden = false
             action.configure(
                 symbolName: "arrow.clockwise",
-                label: String(localized: "Retry"),
+                label: item.state == .paused ? String(localized: "Resume") : String(localized: "Retry"),
                 pointSize: Tokens.Metric.pillGlyphSize
             )
         } else {
@@ -360,6 +360,11 @@ final class DownloadsPanelRowView: NSView {
             return reason
         case .cancelled:
             return String(localized: "Cancelled")
+        case .paused:
+            guard item.totalBytes > 0 else { return String(localized: "Paused") }
+            let done = Self.bytes.string(fromByteCount: item.bytesReceived)
+            let total = Self.bytes.string(fromByteCount: item.totalBytes)
+            return String(localized: "Paused at \(done) of \(total)")
         }
     }
 

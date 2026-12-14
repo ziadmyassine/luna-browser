@@ -57,7 +57,7 @@ extension ExtensionsCenter: ExtensionServices {
         let state: ExtensionDownload.State = switch item.state {
         case .inProgress: .inProgress
         case .finished: .complete
-        case .failed, .cancelled: .interrupted
+        case .failed, .cancelled, .paused: .interrupted
         }
         return ExtensionDownload(
             id: item.id,

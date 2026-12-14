@@ -382,6 +382,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard session != nil else { return .terminateNow }
         Task {
+            // Not part of `flush()`, which also runs when the app is put in the
+            // background: this stops the downloads.
+            await downloads?.flush()
             await flush()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
