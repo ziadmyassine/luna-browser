@@ -116,7 +116,9 @@ extension DownloadManager {
         }
         let items = urls.map { url in
             var request = URLRequest(url: url)
-            if let referer { request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer") }
+            // The policy's own value, because the segmented path sends the
+            // request's Referer as it is and the database keeps it.
+            if let value = Self.referer(from: referer, to: url) { request.setValue(value, forHTTPHeaderField: "Referer") }
             let item = DownloadItem(
                 request: request,
                 pageURL: page,

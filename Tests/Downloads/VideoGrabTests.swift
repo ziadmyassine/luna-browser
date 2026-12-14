@@ -111,12 +111,10 @@ final class VideoGrabTests: XCTestCase {
         let quality = try XCTUnwrap(offers.first?.qualities.first)
         server.clearRequests()
 
-        let started = Date()
         let grab = VideoGrab(quality: quality, userAgent: "LunaTest/1", page: server.url)
         let item = manager.start(grab, named: "Test Pattern", inSpace: work, session: session)
         XCTAssertEqual(manager.running, 1, "a grab holds one slot of the queue")
         try await until(seconds: 30) { item.state != .inProgress }
-        let seconds = Date().timeIntervalSince(started)
 
         XCTAssertEqual(item.state, .finished)
         let destination = try XCTUnwrap(item.destination)
@@ -142,8 +140,6 @@ final class VideoGrabTests: XCTestCase {
         }
         XCTAssertTrue(segments.contains { $0["range"] == "bytes=840-6016" }, "the byte range was not asked for")
         XCTAssertEqual(leftovers(), [], "work files left in the downloads folder")
-        let bytes = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        print("VideoGrab e2e: \(String(format: "%.2f", seconds)) s, \(bytes) bytes, duration \(String(format: "%.3f", duration)) s")
     }
 
     func testGrabJoinsAMuxedTransportStream() async throws {
@@ -230,7 +226,6 @@ final class VideoGrabTests: XCTestCase {
             XCTAssertEqual(title.frame.minX, SiteSettingsMetrics.titleX.rounded(.down), accuracy: 1)
             XCTAssertLessThanOrEqual(title.frame.maxX, row.bounds.width)
         }
-        print("VideoPicker geometry: body \(panel.body.frame.size), rows \(panel.rows.map(\.frame.minY))")
     }
 
     func testThePickersSymbolsExist() {

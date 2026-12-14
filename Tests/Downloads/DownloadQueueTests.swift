@@ -65,9 +65,12 @@ final class DownloadQueueTests: XCTestCase {
     func testFinishingOnePromotesTheOldestQueued() async throws {
         // 20 MB paced at about 5 MB/s: four seconds for the queue to form
         // behind the first, and for the second to still be running after.
+        // The second resumes with a `Range`, paced too: unpaced it could
+        // finish between two polls and read as never having taken the slot.
         let server = try DownloadTestServer()
         defer { server.stop() }
         try await server.ready()
+        server.pacesRanges = true
         let manager = makeManager()
         manager.queue.cap = 1
 
@@ -83,6 +86,22 @@ final class DownloadQueueTests: XCTestCase {
 
         XCTAssertEqual(older.state, .inProgress, "the oldest queued download did not take the free slot")
         XCTAssertEqual(newer.state, .queued, "the newer one jumped the queue or ran over the cap")
+    }
+
+    /// A row whose turn comes with nothing to start from (a POST, not kept
+    /// across a quit, whose bytes are gone) says it stopped, rather than
+    /// waiting for good where Retry cannot reach it.
+    func testAQueuedDownloadThatCannotStartStopsWaiting() throws {
+        let session = try XCTUnwrap(session)
+        let manager = makeManager()
+        let item = DownloadItem(request: nil, pageURL: nil, filename: "form.pdf", spaceID: session.activeSpaceID, session: session)
+        item.queue(resumeData: nil)
+        manager.add(item)
+        manager.queue.park(item.id)
+
+        manager.promote()
+
+        XCTAssertNotEqual(item.state, .queued)
     }
 
     /// No strong validator means the bytes cannot be continued, so parking it

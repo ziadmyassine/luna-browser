@@ -94,6 +94,34 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(second.lastPathComponent, "moon 2.zip")
     }
 
+    /// The save panel only asks about the finished file. A name it is given
+    /// that a paused download is still writing to leaves that download's
+    /// bytes alone, and the new one takes Finder's next number.
+    @MainActor
+    func testAChosenNameAPausedDownloadIsWritingToKeepsItsBytes() async throws {
+        let previous = UserDefaults.standard.object(forKey: DownloadDestination.askKey)
+        defer { UserDefaults.standard.set(previous, forKey: DownloadDestination.askKey) }
+        UserDefaults.standard.set(true, forKey: DownloadDestination.askKey)
+        let folder = URL.temporaryDirectory.appending(path: "luna-claim-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chosen = folder.appending(path: "moon.zip", directoryHint: .notDirectory)
+        let partial = DownloadDestination.partial(for: chosen)
+        try Data("half".utf8).write(to: partial)
+        let manager = DownloadManager()
+        let paused = DownloadItem(request: nil, pageURL: nil, filename: "moon.zip", spaceID: nil)
+        paused.willWrite(to: chosen, partial: partial, progress: nil)
+        paused.pause(resumeData: nil)
+        manager.add(paused)
+        let fresh = DownloadItem(request: nil, pageURL: nil, filename: "moon.zip", spaceID: nil)
+
+        let decided = await DownloadDestination.decide("moon.zip") { _, _ in chosen }
+        let destination = manager.claim(try XCTUnwrap(decided), for: fresh)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)), "the paused download lost its bytes")
+        XCTAssertNotEqual(destination, chosen)
+    }
+
     /// A download link that redirects to another site: WebKit cancels the
     /// download before it has a file and fetches the file as a new one. That
     /// first download leaves no row; a real failure, or one after bytes

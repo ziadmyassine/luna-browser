@@ -381,9 +381,10 @@ enum DownloadDestination {
             forKey: lastAskedKey
         )
         // The panel has already asked whether to replace an existing file,
-        // and WebKit fails a download whose destination exists.
+        // and WebKit fails a download whose destination exists. Its
+        // `.lunadownload` may be another download's bytes, so that one is left
+        // to `DownloadManager.claim`.
         try? FileManager.default.removeItem(at: chosen)
-        try? FileManager.default.removeItem(at: partial(for: chosen))
         return chosen
     }
 

@@ -417,11 +417,13 @@ final class SliceSink: NSObject, URLSessionDataDelegate, Sendable {
         completionHandler(Self.redirect(request, from: task))
     }
 
-    /// Redirects keep the Space's cookies only on the same host; anywhere
-    /// else the request goes on without them.
+    /// Redirects keep the Space's cookies only on the same host and scheme;
+    /// anywhere else, or down to plain http where a `Secure` cookie would be
+    /// read in transit, the request goes on without them.
     static func redirect(_ request: URLRequest, from task: URLSessionTask) -> URLRequest {
         var request = request
-        if request.url?.host() != task.originalRequest?.url?.host() {
+        let original = task.originalRequest?.url
+        if request.url?.host() != original?.host() || request.url?.scheme != original?.scheme {
             request.setValue(nil, forHTTPHeaderField: "Cookie")
         }
         return request

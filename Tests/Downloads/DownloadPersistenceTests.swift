@@ -55,6 +55,37 @@ final class DownloadPersistenceTests: XCTestCase {
         XCTAssertTrue(stored.isEmpty, "a private window's download reached the database")
     }
 
+    /// Nothing comes back for a private window's download, so the bytes it
+    /// had written go with the window, and with the quit.
+    func testAPrivateDownloadsPartialGoesWithItsWindowAndWithTheQuit() async throws {
+        let server = try DownloadTestServer()
+        defer { server.stop() }
+        try await server.ready()
+        let (store, _) = try await makeSession()
+        for ending in ["window", "quit"] {
+            let secret = try await BrowserSession.restored(store: store, isPrivate: true)
+            sessions.append(secret)
+            let manager = DownloadManager()
+            let item = try await start(server.url, in: secret, with: manager)
+            try await until { (item.progress?.completedUnitCount ?? 0) > 1_000_000 }
+            let partial = try XCTUnwrap(item.partialURL)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)))
+
+            if ending == "window" { manager.forget(secret) } else { await manager.flush() }
+            try await until { !FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)) }
+
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)),
+                "a private download's bytes outlived the \(ending)"
+            )
+            let destination = try XCTUnwrap(item.destination)
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)),
+                "the \(ending) did not stop the download"
+            )
+        }
+    }
+
     func testQuitCancelsLiveDownloadsKeepingResumeData() async throws {
         let server = try DownloadTestServer()
         defer { server.stop() }

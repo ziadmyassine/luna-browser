@@ -141,7 +141,6 @@ final class LinkHarvestTests: XCTestCase {
             }
         }
         XCTAssertEqual(switchColumns.count, 1, "the switches do not line up")
-        print("LinkPicker geometry: body \(panel.body.frame.size), rows \(panel.rows.map(\.frame.minY)), switch x \(switchColumns)")
     }
 
     func testThePickersSymbolsExist() {
@@ -183,6 +182,21 @@ final class LinkHarvestTests: XCTestCase {
         // the site's own, which is what a host checking Referer looks at.
         let origin = try XCTUnwrap(URL(string: "/", relativeTo: referer)?.absoluteURL.absoluteString)
         XCTAssertEqual(server.requests.first?["referer"], origin)
+    }
+
+    /// The Referer a link keeps is what the browser's policy sends, because
+    /// the segmented path and the database take it from the item as it is:
+    /// the origin to another site, nothing from https to http.
+    func testAStoredRefererKeepsOnlyWhatTheBrowserWouldSend() {
+        let page = URL(string: "https://site.example/private/list?token=abc")!
+        let links = ["https://files.example/a.zip", "http://files.example/b.zip", "https://site.example/c.zip"].compactMap(URL.init(string:))
+
+        let items = DownloadManager().enqueue(links, from: page, inSpace: nil, session: nil)
+
+        XCTAssertEqual(
+            items.map { $0.request?.value(forHTTPHeaderField: "Referer") },
+            ["https://site.example/", nil, "https://site.example/private/list?token=abc"]
+        )
     }
 
     // MARK: - Helpers

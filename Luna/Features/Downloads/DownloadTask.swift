@@ -93,6 +93,9 @@ final class DownloadTask: NSObject, WKDownloadDelegate {
         }) else { return nil }
         let destination = manager.claim(decided, for: item)
         let partial = DownloadDestination.partial(for: destination)
+        // No download owns it once `claim` has passed it over: leftovers of
+        // one the user removed, or of a file the save panel replaced.
+        try? FileManager.default.removeItem(at: partial)
         // Nil cancels WebKit's request; the slices fetch the file instead.
         if manager.segment(self, response: response, destination: destination, partial: partial) { return nil }
         item.willWrite(to: destination, partial: partial, progress: download.progress, response: response)

@@ -197,11 +197,13 @@ final class DownloadManager {
 
     /// §5.6: a private window's rows go when it does, and a file still coming
     /// in is stopped rather than left landing for a window that is not there.
-    /// What already reached `~/Downloads` stays; it is the user's file.
+    /// What already reached `~/Downloads` stays; it is the user's file, and
+    /// the bytes of one that did not finish go, since nothing brings it back.
     func forget(_ session: BrowserSession) {
         for task in tasks.values where task.item.session === session {
-            halt(task) { _ in }
+            haltDiscarding(task)
         }
+        for item in items where item.session === session && item.state != .inProgress { forgetPartial(of: item) }
         for item in items where item.session === session { segments.removeValue(forKey: item.id)?.stop {} }
         for item in items where item.session === session { videos.removeValue(forKey: item.id)?.discard() }
         for item in items where item.session === session { queue.remove(item.id) }
@@ -296,14 +298,14 @@ extension DownloadManager {
 
     private func startInWebKit(_ item: DownloadItem) {
         guard let webView = resumingWebView(for: item) else {
-            // Its window has gone. Left queued it would wait for good.
-            if item.state == .queued { item.pause(resumeData: item.resumeData) }
-            return
+            // Its window has gone.
+            return stopWaiting(item) { $0.pause(resumeData: $0.resumeData) }
         }
         let resumeData = resumableData(for: item)
         if resumeData == nil, continueSegments(of: item, through: webView) { return }
         if resumeData == nil {
-            guard item.request != nil else { return }
+            // Nothing to start from: a POST is not kept, and its bytes are gone.
+            guard item.request != nil else { return stopWaiting(item) { $0.fail(.file, resumeData: nil) } }
             // Starting again writes a new file, so the old bytes go.
             if let partial = item.partialURL { SegmentedDownload.remove(partial: partial) }
             item.discardResumeData()
@@ -341,6 +343,21 @@ extension DownloadManager {
         }
     }
 
+    /// A queued item `promote` has already taken out of the queue and cannot
+    /// start: left `.queued` it would wait for good, where Retry cannot reach.
+    private func stopWaiting(_ item: DownloadItem, _ end: (DownloadItem) -> Void) {
+        if item.state == .queued { end(item) }
+    }
+
+    /// Stops a download for good, its bytes on disk with it: once WebKit has
+    /// let go of the file, or it would go on writing to a deleted one.
+    private func haltDiscarding(_ task: DownloadTask) {
+        let partial = task.item.partialURL
+        halt(task) { _ in
+            if let partial { SegmentedDownload.remove(partial: partial) }
+        }
+    }
+
     /// Starts the oldest waiting downloads while there is room.
     func promote() {
         guard !isQuitting else { return }
@@ -355,10 +372,17 @@ extension DownloadManager {
     /// resolved before either has written a byte, so the disk cannot tell
     /// them apart, and WebKit cancelled the second. Decided here, on the main
     /// actor and before `willWrite`, so no third can slip between.
+    ///
+    /// A paused or stopped download keeps its bytes in its `.lunadownload`,
+    /// so its name is taken too while they are on disk.
     func claim(_ url: URL, for item: DownloadItem? = nil) -> URL {
-        let taken = Set(items.filter { $0.isLive && $0 !== item }.compactMap(\.destination))
-        guard taken.contains(url) else { return url }
         let manager = FileManager.default
+        let taken = Set(items.filter { other in
+            guard other !== item else { return false }
+            if other.isLive { return true }
+            return other.partialURL.map { manager.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
+        }.compactMap(\.destination))
+        guard taken.contains(url) else { return url }
         return DownloadDestination.unique(url) { candidate in
             taken.contains(candidate)
                 || manager.fileExists(atPath: candidate.path(percentEncoded: false))
@@ -402,12 +426,16 @@ extension DownloadManager {
         for task in live {
             halt(task) { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
         }
+        // A private download is not kept across the quit, so neither are its bytes.
+        let unkept = tasks.values.filter(\.item.isPrivate)
+        for task in unkept { haltDiscarding(task) }
+        for item in items where item.isPrivate && item.state != .inProgress { forgetPartial(of: item) }
         for item in items where segments[item.id] != nil && !item.isPrivate { pauseSegments(of: item) }
         // Nothing of a grab survives a quit, so its files go now.
         for grab in videos.values { grab.discard() }
         // `paused` takes each out of `tasks` as WebKit answers.
         let deadline = ContinuousClock.now + timeout
-        while live.contains(where: { tasks[ObjectIdentifier($0.download)] != nil }) || !segments.isEmpty,
+        while (live + unkept).contains(where: { tasks[ObjectIdentifier($0.download)] != nil }) || !segments.isEmpty,
               ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }

@@ -243,4 +243,21 @@ final class SegmentedDownloadTests: XCTestCase {
         let deadline = Date().addingTimeInterval(seconds)
         while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
+
+    /// A redirect keeps the Space's cookies only to the same host over the
+    /// same scheme: anywhere else, or down to plain http, they are dropped.
+    func testARedirectKeepsCookiesOnlyToTheSameHostAndScheme() throws {
+        var original = URLRequest(url: try XCTUnwrap(URL(string: "https://files.example/a.bin")))
+        original.setValue("session=1", forHTTPHeaderField: "Cookie")
+        let task = URLSession.shared.dataTask(with: original)
+        func hop(to text: String) -> String? {
+            var next = original
+            next.url = URL(string: text)
+            return SliceSink.redirect(next, from: task).value(forHTTPHeaderField: "Cookie")
+        }
+
+        XCTAssertEqual(hop(to: "https://files.example/b.bin"), "session=1")
+        XCTAssertNil(hop(to: "https://cdn.example/b.bin"))
+        XCTAssertNil(hop(to: "http://files.example/b.bin"), "a Secure cookie went out over plain http")
+    }
 }
