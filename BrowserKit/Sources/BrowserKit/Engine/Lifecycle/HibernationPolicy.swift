@@ -64,7 +64,7 @@ public enum MemoryPressure: Sendable, Equatable {
 /// the side effects — snapshot, tear down, persist — live in the session.
 public struct HibernationPolicy: Sendable, Equatable {
 
-    /// The active tab plus the last N used. `BrowserSession.liveTabBudget`
+    /// The visible tabs plus the last N used. `BrowserSession.liveTabBudget`
     /// passes 8. A sleeping tab reloads its page from scratch when it is
     /// chosen again, which is the wait Chromium browsers do not make anyone
     /// sit through. Six live tabs measured 808 MB of footprint (docs/PERF.md),
@@ -75,7 +75,7 @@ public struct HibernationPolicy: Sendable, Equatable {
     /// web view. Memory pressure ignores it.
     public var idleThreshold: TimeInterval
 
-    /// What a `.warning` keeps besides the active tab: the tabs one switch
+    /// What a `.warning` keeps besides the visible tabs: the tabs one switch
     /// away, so the system's first request for memory does not turn every
     /// tab switch into a reload.
     public var pressureBudget: Int
@@ -91,20 +91,21 @@ public struct HibernationPolicy: Sendable, Equatable {
     /// - Parameters:
     ///   - live: every tab that currently holds a web view.
     ///   - mru: tab ids, most recently used first (`BrowserSession.recentTabs`).
-    ///   - activeID: the selected tab. Kept whatever else is true of it.
+    ///   - visible: every tab on screen in any window, not only the front
+    ///     one's selection. Kept whatever else is true of them: a window
+    ///     behind the front one, or a split's other pane, is still being looked at.
     ///   - pressure: `.warning` shrinks the budget to `pressureBudget`;
-    ///     `.critical` collapses it to the active tab, because the alternative
+    ///     `.critical` collapses it to the visible tabs, because the alternative
     ///     is the system killing our WebContent processes for us.
     public func keepAlive(
         live: [TabActivity],
         mru: [UUID],
-        activeID: UUID?,
+        visible: Set<UUID>,
         pressure: MemoryPressure = .normal
     ) -> Set<UUID> {
         // `mustStayOpen` survives memory pressure: stopping the music or
         // dropping a half-typed reply is a bug the user can see.
-        var keep = Set(live.filter(\.mustStayOpen).map(\.id))
-        if let activeID { keep.insert(activeID) }
+        var keep = Set(live.filter(\.mustStayOpen).map(\.id)).union(visible)
         if pressure != .critical { keep.formUnion(live.filter(\.holdsNowPlaying).map(\.id)) }
         switch pressure {
         case .normal: keep.formUnion(mru.prefix(liveBudget))
@@ -119,11 +120,11 @@ public struct HibernationPolicy: Sendable, Equatable {
     public func tabsToHibernate(
         live: [TabActivity],
         mru: [UUID],
-        activeID: UUID?,
+        visible: Set<UUID>,
         now: Date,
         pressure: MemoryPressure = .normal
     ) -> [UUID] {
-        let keep = keepAlive(live: live, mru: mru, activeID: activeID, pressure: pressure)
+        let keep = keepAlive(live: live, mru: mru, visible: visible, pressure: pressure)
         return live
             .filter { !keep.contains($0.id) }
             .filter { pressure != .normal || now.timeIntervalSince($0.lastActiveAt) >= idleThreshold }

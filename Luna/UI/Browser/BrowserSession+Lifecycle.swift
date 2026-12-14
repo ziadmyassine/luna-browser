@@ -166,7 +166,7 @@ final class TabLifecycle {
         let doomed = policy.tabsToHibernate(
             live: live,
             mru: session.recentTabs,
-            activeID: session.activeTabID,
+            visible: session.visibleTabIDs,
             now: now,
             pressure: pressure
         )

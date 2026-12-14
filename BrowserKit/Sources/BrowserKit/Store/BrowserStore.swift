@@ -119,8 +119,13 @@ public actor BrowserStore {
         }
     }
 
+    /// Persists a tab. Archiving is how a tab of the day closes, and a closed tab is no
+    /// longer a pane, so an archived tab leaves its split here (§10.4).
     public func upsert(_ tab: Tab) async throws {
-        try await pool.write { db in try tab.upsert(db) }
+        try await pool.write { db in
+            try tab.upsert(db)
+            if tab.archivedAt != nil { try Self.releaseFromSplit(tab.id, in: db) }
+        }
     }
 
     /// Persists a Space, refusing the one identifier WebKit cannot be handed (§3.1).
@@ -149,8 +154,12 @@ public actor BrowserStore {
         }
     }
 
+    /// Deletes a tab, and its pane from any split, dissolving a split left with one (§10.4).
     public func delete(tabID: UUID) async throws {
-        _ = try await pool.write { db in try Tab.deleteOne(db, key: tabID) }
+        _ = try await pool.write { db in
+            try Self.releaseFromSplit(tabID, in: db)
+            return try Tab.deleteOne(db, key: tabID)
+        }
     }
 
     /// Deletes a Space. Its tabs go with it — the foreign key cascades (§11.1).

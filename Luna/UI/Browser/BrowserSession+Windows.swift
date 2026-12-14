@@ -44,6 +44,13 @@ extension BrowserSession {
         return focus.tabBySpace[focus.spaceID]
     }
 
+    /// Every tab some window has on screen: what §19.2's sweep may never put to
+    /// sleep. Not just `activeTabID`, which is the front window's — a window
+    /// behind it is still being looked at.
+    var visibleTabIDs: Set<UUID> {
+        Set(windowFocus.keys.compactMap { activeTabID(inWindow: $0) })
+    }
+
     /// Every tab in the Space `window` is showing, in the order §3.4 draws.
     func tabs(inWindow window: UUID) -> [Tab] { list[activeSpaceID(inWindow: window)] }
 
