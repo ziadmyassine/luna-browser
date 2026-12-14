@@ -405,18 +405,69 @@ final class DownloadsPanelRowView: NSView {
 
     override func mouseEntered(with event: NSEvent) { onHover?() }
 
-    /// Swallowed, not ignored: the pop-out's sheet dismisses on `mouseDown`,
-    /// and letting a row's press walk up there would tear the panel down before
-    /// the `mouseUp` meant to choose this row arrived.
-    override func mouseDown(with event: NSEvent) {}
+    // MARK: - Press, click and drag
+
+    /// The press a click or a drag starts from. Kept rather than handed up:
+    /// the pop-out's sheet dismisses on `mouseDown`, and letting a row's press
+    /// walk up there would tear the panel down before the `mouseUp` meant to
+    /// choose this row arrived.
+    private var press: NSEvent?
+
+    override func mouseDown(with event: NSEvent) {
+        press = event
+    }
+
+    /// A press that travels past `dragThreshold` lifts the file at once, as
+    /// Finder and Safari's list do; there is no hold first. A row with nothing
+    /// on disk keeps the press as a click.
+    override func mouseDragged(with event: NSEvent) {
+        guard let press else { return }
+        let from = convert(press.locationInWindow, from: nil)
+        let to = convert(event.locationInWindow, from: nil)
+        guard abs(to.x - from.x) >= Tokens.Metric.dragThreshold
+            || abs(to.y - from.y) >= Tokens.Metric.dragThreshold,
+            let dragged = draggingItem(at: from)
+        else { return }
+        // The drag session takes the `mouseUp`, so a drag never opens the file.
+        self.press = nil
+        beginDraggingSession(with: [dragged], event: press, source: self)
+    }
 
     override func mouseUp(with event: NSEvent) {
+        guard press != nil else { return }
+        press = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onClick?()
+    }
+
+    /// The file as a drag carries it, its icon under the pointer at `point`,
+    /// or nil when there is no file on disk to carry. A file URL is what
+    /// Finder, Mail and a page's file input all take.
+    func draggingItem(at point: NSPoint) -> NSDraggingItem? {
+        guard item.isOnDisk, let file = item.destination else { return nil }
+        let dragged = NSDraggingItem(pasteboardWriter: file as NSURL)
+        let size = NSSize(width: Tokens.Metric.essentialsIcon, height: Tokens.Metric.essentialsIcon)
+        let frame = NSRect(
+            origin: NSPoint(x: point.x - size.width / 2, y: point.y - size.height / 2),
+            size: size
+        )
+        dragged.setDraggingFrame(frame, contents: item.icon)
+        return dragged
     }
 
     override func accessibilityPerformPress() -> Bool {
         onClick?()
         return true
+    }
+}
+
+// MARK: - NSDraggingSource
+
+extension DownloadsPanelRowView: NSDraggingSource {
+
+    /// A copy, inside Luna and out: a drop on the Desktop or into Mail must not
+    /// take the file out from under the row, which would then point at nothing.
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
     }
 }
