@@ -20,6 +20,9 @@ final class DownloadTestServer {
 
     let size: Int
     let etag: String?
+    /// Hangs up after this many bytes of a body, the way a dropped
+    /// connection does.
+    var dropAfter: Int?
     /// Header blocks of every request received, in order, names lower-cased.
     private(set) var requests: [[String: String]] = []
     private let listener: NWListener
@@ -92,6 +95,10 @@ final class DownloadTestServer {
     private func send(from offset: Int, on connection: NWConnection, paced: Bool) {
         guard offset < size, connection.state == .ready || connection.state == .preparing else {
             connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        if let dropAfter, offset >= dropAfter {
+            connection.cancel()
             return
         }
         let end = min(offset + 128 * 1024, size)

@@ -346,6 +346,13 @@ final class DownloadManager {
         onFinish?(item)
     }
 
+    fileprivate func cancelled(_ task: DownloadTask, resumeData: Data?) {
+        guard tasks.removeValue(forKey: ObjectIdentifier(task.download)) != nil else { return }
+        task.item.fail(CocoaError(.userCancelled), resumeData: resumeData)
+        persistence?.save(task.item)
+        onChange?()
+    }
+
     fileprivate func failed(_ item: DownloadItem, download: WKDownload, error: any Error, resumeData: Data?) {
         // A download `flush` paused has already been dealt with.
         guard tasks.removeValue(forKey: ObjectIdentifier(download)) != nil else { return }
@@ -440,6 +447,8 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
     /// See `DownloadManager.adopt`.
     private let webView: WKWebView?
     private var progressObservation: NSKeyValueObservation?
+    /// The bar Finder and the Dock draw while the bytes arrive.
+    private var filePublisher: FileProgressPublisher?
 
     init(manager: DownloadManager, item: DownloadItem, download: WKDownload, webView: WKWebView?) {
         self.manager = manager
@@ -455,10 +464,20 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
         observeProgress(download.progress)
     }
 
+    /// Finder's or the Dock's cancel. WebKit answers `cancel` through its
+    /// completion handler and does not call `didFailWithError` (measured on
+    /// macOS 26.5), so the row is told here. The resume data is kept for Retry.
+    func cancel() {
+        stopObserving()
+        download.cancel { [weak self] resumeData in
+            guard let self else { return }
+            manager.cancelled(self, resumeData: resumeData)
+        }
+    }
+
     /// Cancels keeping the resume data, for a quit.
     func pause(_ done: @escaping @MainActor (Data?) -> Void) {
-        progressObservation?.invalidate()
-        progressObservation = nil
+        stopObserving()
         download.cancel { resumeData in done(resumeData) }
     }
 
@@ -531,6 +550,7 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
     // MARK: Progress (trap 3)
 
     private func observeProgress(_ progress: Progress) {
+        publish(progress)
         // WebKit updates `Progress` on the main thread; `assumeIsolated` states
         // that rather than hiding it behind an unchecked conformance — same
         // pattern as `TabController.attach`.
@@ -539,17 +559,31 @@ private final class DownloadTask: NSObject, WKDownloadDelegate {
         }
     }
 
+    private func publish(_ progress: Progress) {
+        filePublisher?.unpublish()
+        filePublisher = item.partialURL.map { partial in
+            FileProgressPublisher(mirroring: progress, fileURL: partial, icon: item.icon) { [weak self] in
+                self?.cancel()
+            }
+        }
+    }
+
+    private func stopObserving() {
+        progressObservation?.invalidate()
+        progressObservation = nil
+        filePublisher?.unpublish()
+        filePublisher = nil
+    }
+
     // MARK: Completion
 
     func downloadDidFinish(_ download: WKDownload) {
-        progressObservation?.invalidate()
-        progressObservation = nil
+        stopObserving()
         manager.finished(item, download: download)
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        progressObservation?.invalidate()
-        progressObservation = nil
+        stopObserving()
         manager.failed(item, download: download, error: error, resumeData: resumeData)
     }
 

@@ -7,6 +7,7 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-14
 
+- **Download progress in Finder and the Dock**: a file Luna is downloading shows a progress bar on its icon in Finder and on the Downloads stack in the Dock, and cancelling it there cancels the download in Luna.
 - **Downloads survive quitting**: quitting Luna in the middle of a download used to throw away what had arrived. Luna now pauses it, and at the next launch a toast offers Resume, which continues from the bytes already on disk when the server allows it. A download cut off by a crash comes back with Retry. Until a file is whole it is written as `name.lunadownload`, so nothing half-downloaded sits under the real name. Retrying a download now uses the cookies of the Space it came from, not the Space in front.
 
 ## 0.4.7 — 2026-12-14
