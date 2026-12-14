@@ -9,6 +9,7 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-14
 
+- **Drag files out of Downloads**: press a finished download in the Downloads list and drag it to Finder, the Desktop, Mail or a page's upload field, as in Safari. The file is copied, so it stays in the list. A click still opens it.
 - **Hetzner Console opens**: Hetzner's security check reloaded over and over, then blocked the session for 60 seconds. Pages in Luna read the window's size as 0 × 0, which looks like a headless bot; they now read the real window size, as in Safari.
 
 ### 2026-12-10

@@ -205,3 +205,63 @@ final class DownloadsAnnounceTests: XCTestCase {
         XCTAssertTrue(item.icon === item.icon)
     }
 }
+
+/// A finished row hands its file to a drag the way Finder would: a file URL
+/// on the pasteboard. A row with nothing on disk has nothing to hand over.
+@MainActor
+final class DownloadsDragTests: XCTestCase {
+
+    private var folder: URL!
+    private var autoOpen: Any?
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "luna-drag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // `finish()` opens a safe file when this is on; a test must not.
+        autoOpen = UserDefaults.standard.object(forKey: DownloadDestination.autoOpenKey)
+        UserDefaults.standard.set(false, forKey: DownloadDestination.autoOpenKey)
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.set(autoOpen, forKey: DownloadDestination.autoOpenKey)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func finished(_ name: String) throws -> (DownloadItem, URL) {
+        let file = folder.appending(path: name)
+        try Data("moon".utf8).write(to: file)
+        let item = DownloadItem(request: nil, pageURL: nil, filename: name, spaceID: nil)
+        item.willWrite(to: file, progress: nil)
+        item.finish()
+        return (item, file)
+    }
+
+    func testAFinishedRowDragsItsFileAsAFileURL() throws {
+        let (item, file) = try finished("statement.pdf")
+        let row = DownloadsPanelRowView(item: item)
+        let dragged = try XCTUnwrap(row.draggingItem(at: .zero), "a finished file on disk must drag")
+
+        let pasteboard = NSPasteboard(name: .init("luna-drag-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        let writer = try XCTUnwrap(dragged.item as? NSPasteboardWriting)
+        XCTAssertTrue(pasteboard.writeObjects([writer]))
+        let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]
+        XCTAssertEqual(urls?.map(\.standardizedFileURL), [file.standardizedFileURL])
+    }
+
+    func testARunningDownloadDoesNotDrag() {
+        let item = DownloadItem(request: nil, pageURL: nil, filename: "big.zip", spaceID: nil)
+        item.willWrite(to: folder.appending(path: "big.zip"), progress: nil)
+        XCTAssertNil(DownloadsPanelRowView(item: item).draggingItem(at: .zero))
+    }
+
+    func testAFileGoneFromDiskDoesNotDrag() throws {
+        let (item, file) = try finished("notes.txt")
+        try FileManager.default.removeItem(at: file)
+        XCTAssertNil(DownloadsPanelRowView(item: item).draggingItem(at: .zero))
+    }
+}
