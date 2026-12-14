@@ -92,6 +92,23 @@ struct UpdateRelease: Equatable, Sendable {
             && url.path.hasPrefix("/\(repository)/releases/download/")
     }
 
+    /// The feed refused because this network spent GitHub's hourly allowance
+    /// of unsigned API reads (60), with when it comes back.
+    struct Limited: Error, Equatable {
+        let lifts: Date
+    }
+
+    /// When GitHub's limit lifts, if `response` is GitHub saying it was reached:
+    /// 403 or 429 with no reads left and a reset time. A 403 with reads left
+    /// is some other refusal.
+    static func limitLifts(_ response: HTTPURLResponse) -> Date? {
+        guard [403, 429].contains(response.statusCode),
+              response.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0",
+              let reset = response.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(TimeInterval.init)
+        else { return nil }
+        return Date(timeIntervalSince1970: reset)
+    }
+
     /// `sha256:` followed by 64 hex digits.
     private static func digest(_ value: Any?) -> String? {
         guard let text = (value as? String)?.lowercased(), text.hasPrefix("sha256:") else { return nil }

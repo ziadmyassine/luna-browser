@@ -142,6 +142,9 @@ final class Updater {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             // No release published yet is an answer, not a failure.
             if status == 404 { return .success(nil) }
+            if let http = response as? HTTPURLResponse, let lifts = UpdateRelease.limitLifts(http) {
+                throw UpdateRelease.Limited(lifts: lifts)
+            }
             guard (200..<300).contains(status) else { throw UpdateSwap.Refused.download }
             return .success(UpdateRelease.parse(data))
         } catch {
@@ -151,8 +154,8 @@ final class Updater {
 
     private func checked(_ result: Result<UpdateRelease?, Error>) {
         switch result {
-        case .failure:
-            stage = .failed(nil, String(localized: "Couldn’t reach GitHub. Luna will try again later."))
+        case let .failure(error):
+            stage = .failed(nil, Self.couldNotCheck(error))
         case let .success(found):
             lastChecked = Date()
             guard let found, found.version > Self.version else {
@@ -162,6 +165,17 @@ final class Updater {
             stage = .available(found)
             if installsOnItsOwn, canInstall { install(found) }
         }
+    }
+
+    /// What About says when the feed could not be read. GitHub's limit is
+    /// told apart: "Couldn't reach GitHub" for it sent people looking for a
+    /// network fault while GitHub was answering.
+    static func couldNotCheck(_ error: Error) -> String {
+        guard let limited = error as? UpdateRelease.Limited else {
+            return String(localized: "Couldn’t reach GitHub. Luna will try again later.")
+        }
+        let time = limited.lifts.formatted(date: .omitted, time: .shortened)
+        return String(localized: "GitHub is limiting update checks. Try again after \(time).")
     }
 
     // MARK: - Installing

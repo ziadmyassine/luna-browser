@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-14
+
+- **Update checks say when GitHub is limiting them**: GitHub allows 60 update checks an hour from one network, and past that Settings › About said "Couldn’t reach GitHub" although GitHub was answering. It now says GitHub is limiting checks and when to try again.
+
 ## 0.4.7 — 2026-12-14
 
 ### 2026-12-14
