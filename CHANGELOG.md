@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.7 — 2026-12-14
+
 ### 2026-12-14
 
 - **Hetzner Console opens**: Hetzner's security check reloaded over and over, then blocked the session for 60 seconds. Pages in Luna read the window's size as 0 × 0, which looks like a headless bot; they now read the real window size, as in Safari.
