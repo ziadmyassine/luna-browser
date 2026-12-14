@@ -441,6 +441,18 @@ extension TabController: WKUIDelegate {
         return child
     }
 
+    /// WebKit's window-frame question, the source of `window.outerWidth`,
+    /// `outerHeight`, `screenX` and `screenY`. Unanswered, they read 0, a
+    /// headless browser's signature, and Hetzner's bot check reloaded until it
+    /// put the session on hold. Private delegate SPI under D10's exception
+    /// (docs/DECISIONS.md); a WebKit that stops asking leaves them at 0 again.
+    /// A tab in no window answers with its own size: wider than 0, and never
+    /// narrower than `innerWidth`.
+    @objc(_webView:getWindowFrameWithCompletionHandler:)
+    public func webView(_ webView: WKWebView, getWindowFrameWithCompletionHandler completion: @escaping (CGRect) -> Void) {
+        completion(webView.window?.frame ?? CGRect(origin: .zero, size: webView.bounds.size))
+    }
+
     /// `window.close()`, which WebKit allows only a window a script opened or
     /// one with nothing to go back to, as Safari does. Left unanswered, a
     /// sign-in pop-up stayed as a tab after it had signed the opener in.
