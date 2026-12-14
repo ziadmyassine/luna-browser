@@ -16,10 +16,16 @@ struct TokenBucket {
     private(set) var bytesPerSecond: Double
     private var tokens: Double
     private var last: TimeInterval
+    /// Every byte taken since the rate was set.
+    private(set) var taken: Double = 0
+
+    /// Bytes taken and not yet paid for with a wait. A download ends owing
+    /// this: its last chunks arrived, and nothing is left to hold back.
+    var debt: Double { max(0, -tokens) }
 
     /// An eighth of a second's worth: enough to let a slice keep a steady
     /// stream, little enough that a short download still sees the limit.
-    private var burst: Double { bytesPerSecond / 8 }
+    var burst: Double { bytesPerSecond / 8 }
 
     init(bytesPerSecond: Double, at now: TimeInterval) {
         self.bytesPerSecond = max(0, bytesPerSecond)
@@ -34,6 +40,7 @@ struct TokenBucket {
         tokens = min(burst, tokens + max(0, now - last) * bytesPerSecond)
         last = max(last, now)
         tokens -= Double(bytes)
+        taken += Double(bytes)
         return tokens < 0 ? -tokens / bytesPerSecond : 0
     }
 

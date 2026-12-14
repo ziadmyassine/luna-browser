@@ -303,6 +303,8 @@ final class SliceSink: NSObject, URLSessionDataDelegate, Sendable {
     /// each file's.
     private static let limiter = Mutex(TokenBucket(bytesPerSecond: 0, at: ProcessInfo.processInfo.systemUptime))
 
+    static var limiterState: TokenBucket { limiter.withLock { $0 } }
+
     init(slices: [SegmentedDownload.Slice], total: Int64, send: @escaping @Sendable (Event) -> Void) {
         self.slices = Dictionary(uniqueKeysWithValues: slices.map { ($0.index, $0) })
         self.total = total
