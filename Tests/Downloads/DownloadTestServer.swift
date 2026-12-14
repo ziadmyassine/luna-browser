@@ -8,6 +8,8 @@
 //  with a 206 at full speed, `bytes=a-b` as well as `bytes=a-`. Same
 //  `NWListener` shape as `ErrorPageReloadTests`. Paths in `files` are served
 //  from there instead, at full speed and with ranges, for the video tests.
+//  A POST is a JSON-RPC call (`Aria2RPCTests`): its body is kept in `posts`
+//  and answered with `rpcReply`.
 //
 
 import Foundation
@@ -35,6 +37,11 @@ final class DownloadTestServer {
     /// Bodies by path (`/hls/master.m3u8`). With any set, a path not here
     /// is a 404 rather than the big file.
     var files: [String: Data] = [:]
+    /// Status and body a POST is answered with; a 3xx gets `Location: rpcRedirect`.
+    var rpcReply = (status: 200, body: #"{"jsonrpc":"2.0","id":"1","result":"2089b05ecca3d829"}"#)
+    var rpcRedirect: String?
+    /// Bodies of every POST received.
+    private(set) var posts: [Data] = []
     /// Header blocks of every request received, in order, names lower-cased,
     /// with the request's path under `:path`.
     private(set) var requests: [[String: String]] = []
@@ -58,6 +65,8 @@ final class DownloadTestServer {
         }
     }
 
+    var port: Int { Int(listener.port?.rawValue ?? 0) }
+
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/big.bin")! }
 
     func stop() { listener.cancel() }
@@ -66,15 +75,39 @@ final class DownloadTestServer {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: .main)
+        receive(Data(), on: connection)
+    }
+
+    /// Reads until the header block, and a POST's whole body, are in.
+    private func receive(_ received: Data, on connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
             MainActor.assumeIsolated {
-                guard let self, let data, let head = String(data: data, encoding: .utf8) else {
-                    connection.cancel()
-                    return
+                guard let self, let data else { return connection.cancel() }
+                let received = received + data
+                guard let end = received.range(of: Data("\r\n\r\n".utf8)),
+                      let head = String(data: received[..<end.lowerBound], encoding: .utf8) else {
+                    return self.receive(received, on: connection)
                 }
-                self.respond(to: Self.headers(head), on: connection)
+                var headers = Self.headers(head)
+                headers[":method"] = head.split(separator: " ", maxSplits: 1).first.map(String.init)
+                guard headers[":method"] == "POST" else { return self.respond(to: headers, on: connection) }
+                let body = received[end.upperBound...]
+                guard body.count >= Int(headers["content-length"] ?? "0") ?? 0 else {
+                    return self.receive(received, on: connection)
+                }
+                self.requests.append(headers)
+                self.posts.append(Data(body))
+                self.answerPost(on: connection)
             }
         }
+    }
+
+    private func answerPost(on connection: NWConnection) {
+        let body = Data(rpcReply.body.utf8)
+        var head = "HTTP/1.1 \(rpcReply.status) Status\r\nContent-Type: application/json\r\n"
+        if let rpcRedirect { head += "Location: \(rpcRedirect)\r\n" }
+        head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + body, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
     }
 
     private static func headers(_ head: String) -> [String: String] {

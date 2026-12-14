@@ -131,6 +131,14 @@ another Space sends the wrong Space's cookies. Fixed in step 1.
 - **(c) "Send to…" aria2 JSON-RPC only** (~1 day): covers Motrix and aria2c;
   needs `--rpc-secret`, 127.0.0.1 only, cookies as a `header` option. AB
   Download Manager dropped (unauthenticated port); Gopeed deferred.
+  **Built (2026-12-14):** the link menu's Send Link to Motrix / aria2, behind
+  a Settings toggle (off by default). `aria2.addUri` with `"token:<secret>"`
+  first and Cookie, User-Agent and Referer in `header` (a custom header
+  replaces aria2's built-in one of the same name, `src/HttpRequest.cc`).
+  Ports: aria2 6800 (manual), Motrix 16800 (`engine-settings.ts`; Motrix
+  seeds a random secret at first launch, shown in Settings › Advanced).
+  Known gap: aria2 sends `header` after a redirect to another host too, so
+  a link that redirects off-site carries the Space's cookies there.
 
 ## Order
 
