@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-14
+
+- **Hetzner Console opens**: Hetzner's security check reloaded over and over, then blocked the session for 60 seconds. Pages in Luna read the window's size as 0 × 0, which looks like a headless bot; they now read the real window size, as in Safari.
+
 ### 2026-12-10
 
 - **An agent's script can `await`** (Luna Control's `javascript`): code with a top-level `await`, such as waiting a moment before reading the page, failed with a syntax error. It now runs; a single expression returns its value, and a longer script returns what it `return`s.
