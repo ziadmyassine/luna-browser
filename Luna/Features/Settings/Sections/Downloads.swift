@@ -21,10 +21,20 @@ final class DownloadsSection: SettingsGroup {
     static let title = String(localized: "Downloads")
     static let keywords = ["files", "save to", "folder", "destination", "open safe files", "ask where", "save as"]
 
+    /// The two rows of the segmented path (`SegmentGate`). Shown only once
+    /// docs/research/DOWNLOADS.md's bench has three connections winning on
+    /// the median (D17); until then the path is reachable from no switch.
+    static let offersSegments = false
+
+    /// Bytes per second, 0 for none.
+    static let speedLimits = [0, 1, 5, 10, 25].map { $0 * 1024 * 1024 }
+
     private let folder = NSPopUpButton(frame: .zero, pullsDown: true)
 
     func add(to body: SettingsBody) {
-        body.card(Self.title, [saveLocationRow(), askEachTimeRow(), autoOpenRow()])
+        var rows = [saveLocationRow(), askEachTimeRow(), autoOpenRow()]
+        if Self.offersSegments { rows += [segmentsRow(), speedLimitRow()] }
+        body.card(Self.title, rows)
     }
 
     // MARK: Where files go
@@ -125,5 +135,35 @@ final class DownloadsSection: SettingsGroup {
             UserDefaults.standard.set(open, forKey: DownloadDestination.autoOpenKey)
         }
         return (view: row, terms: [title, "open", "auto-open", "safe", "photos", "pdf"])
+    }
+
+    // MARK: Several connections
+
+    private func segmentsRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Download large files over several connections")
+        let row = SettingsRow.toggle(
+            title,
+            value: UserDefaults.standard.bool(forKey: SegmentGate.enabledKey)
+        ) { on in
+            UserDefaults.standard.set(on, forKey: SegmentGate.enabledKey)
+        }
+        return (view: row, terms: [title, "faster", "speed", "parallel", "segmented", "connections"])
+    }
+
+    private func speedLimitRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Speed limit")
+        let options = Self.speedLimits.map { limit in
+            limit == 0 ? String(localized: "No limit") : String(localized: "\(limit / 1024 / 1024) MB/s")
+        }
+        let stored = UserDefaults.standard.integer(forKey: SegmentGate.speedLimitKey)
+        let row = SettingsRow.popup(
+            title,
+            subtitle: String(localized: "Applies to downloads over several connections"),
+            options: options,
+            selected: Self.speedLimits.firstIndex(of: stored) ?? 0
+        ) { index in
+            UserDefaults.standard.set(Self.speedLimits[index], forKey: SegmentGate.speedLimitKey)
+        }
+        return (view: row, terms: [title, "limit", "throttle", "bandwidth", "MB/s"])
     }
 }

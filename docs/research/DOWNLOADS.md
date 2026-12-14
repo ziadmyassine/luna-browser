@@ -149,3 +149,40 @@ must-have, libtorrent-rasterbar (BSD, active) behind a shim is the one to use.
 - DuckDuckGo: github.com/duckduckgo/apple-browsers `macOS/DuckDuckGo/FileDownload/`
 - Apps: github.com/agalwood/Motrix, github.com/amir1376/ab-download-manager, github.com/subhra74/xdm, github.com/persepolisdm/persepolis, github.com/thsnkhn/harbor
 - SDK: MacOSX26.5 `WKDownload.h`, `WKDownloadDelegate.h`, `NSProgress.h`, `LSQuarantine.h`
+
+---
+
+## Step 4 measured: one connection against three (2026-12-14)
+
+`Tests/Downloads/Bench/DownloadBenchTests.swift` (`TEST_RUNNER_LUNA_BENCH=1`),
+on this Mac mini over a ~45 MB/s line (curl measured 43–46 MB/s before the
+run). Five public files, each checked with `curl -I` for `Accept-Ranges: bytes`
+and a strong validator. Five runs per mode, the modes alternating so neither
+always meets a warm cache. Every run started from `startDownload(using:)` and
+ended with the file in place; every file's SHA-256 matched across all ten runs.
+p90 is the rate at the 90th-percentile time (nearest rank, the slowest of five).
+
+| File | Size | Single median | Single p90 | Segmented median | Segmented p90 | Ratio |
+|---|---|---|---|---|---|---|
+| fra-de-ping.vultr.com `vultr.com.100MB.bin` | 100 MB | 34.3 MB/s | 13.6 MB/s | 21.7 MB/s | 15.2 MB/s | 0.63× |
+| cachefly.cachefly.net `100mb.test` | 100 MB | 32.9 MB/s | 23.8 MB/s | 31.5 MB/s | 30.8 MB/s | 0.96× |
+| download-installer.cdn.mozilla.net `Firefox 133.0.dmg` | 147 MB | 33.8 MB/s | 16.5 MB/s | 30.6 MB/s | 29.5 MB/s | 0.90× |
+| dl.google.com `googlechrome.dmg` | 277 MB | 32.3 MB/s | 20.3 MB/s | 34.3 MB/s | 31.2 MB/s | 1.06× |
+| download.blender.org `blender-4.2.3-macos-arm64.dmg` | 294 MB | 36.8 MB/s | 36.3 MB/s | 36.2 MB/s | 35.3 MB/s | 0.98× |
+
+**Decision: the setting stays off and its rows stay hidden**
+(`DownloadsSection.offersSegments = false`). Three connections lost the median
+on four of five files and won one by 6 %. They held the slow tail up better
+(p90 higher on four of five), but that is the first single run of each file
+paying for a cold connection, not a throttled server. On a line one
+connection already fills, three cannot add speed.
+
+A sixth candidate, `proof.ovh.net/files/100Mb.dat`, was dropped from the run:
+three ranges at once got `429 Too Many Requests`, and so did WebKit's
+fall-back request straight after, so the segmented download failed where one
+connection would have finished. A server that limits connections per client
+punishes this path, which is one more reason it stays opt-in.
+
+What did ship on by default is the one-slice case: a download a crash cut off
+is continued from the bytes on disk with one `Range` + `If-Range` request,
+instead of starting again.

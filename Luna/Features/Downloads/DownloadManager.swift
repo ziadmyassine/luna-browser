@@ -54,6 +54,13 @@ final class DownloadManager {
     /// Strong references to the per-download delegates. See trap 1.
     private var tasks: [ObjectIdentifier: DownloadTask] = [:]
 
+    /// Downloads fetched in slices outside WebKit, by item.
+    var segments: [UUID: SegmentedRun] = [:]
+
+    /// The last finished download's rate, which `SegmentGate` judges the
+    /// time a new one has left by.
+    var lastBytesPerSecond: Double?
+
     /// Three at a time; the rest wait here, parked with their resume data.
     var queue = DownloadQueue()
 
@@ -180,7 +187,7 @@ final class DownloadManager {
     private func forgetPartial(of item: DownloadItem) {
         guard item.state != .inProgress, item.state != .finished else { return }
         persistence?.delete(item)
-        if let partial = item.partialURL { try? FileManager.default.removeItem(at: partial) }
+        if let partial = item.partialURL { SegmentedDownload.remove(partial: partial) }
     }
 
     /// §5.6: a private window's rows go when it does, and a file still coming
@@ -190,6 +197,7 @@ final class DownloadManager {
         for task in tasks.values where task.item.session === session {
             halt(task) { _ in }
         }
+        for item in items where item.session === session { segments.removeValue(forKey: item.id)?.stop {} }
         for item in items where item.session === session { queue.remove(item.id) }
         items.removeAll { $0.session === session }
         onChange?()
@@ -269,6 +277,7 @@ extension DownloadManager {
             onChange?()
             return
         }
+        if segments[item.id] != nil { return pauseSegments(of: item) }
         guard item.state == .inProgress, item.destination != nil,
               let task = tasks.values.first(where: { $0.item === item })
         else { return }
@@ -282,10 +291,11 @@ extension DownloadManager {
             return
         }
         let resumeData = resumableData(for: item)
+        if resumeData == nil, continueSegments(of: item, through: webView) { return }
         if resumeData == nil {
             guard item.request != nil else { return }
             // Starting again writes a new file, so the old bytes go.
-            if let partial = item.partialURL { try? FileManager.default.removeItem(at: partial) }
+            if let partial = item.partialURL { SegmentedDownload.remove(partial: partial) }
             item.discardResumeData()
         }
         item.restart()
@@ -322,7 +332,7 @@ extension DownloadManager {
     }
 
     /// Starts the oldest waiting downloads while there is room.
-    private func promote() {
+    func promote() {
         guard !isQuitting else { return }
         while queue.hasRoom(running: running), let id = queue.next() {
             guard let item = items.first(where: { $0.id == id && $0.state == .queued }) else { continue }
@@ -330,13 +340,13 @@ extension DownloadManager {
         }
     }
 
-    /// `url`, or Finder's next number when another download is already
-    /// bound for it. Two files of one name started together are both
+    /// `url`, or Finder's next number when another download than `item` is
+    /// already bound for it. Two files of one name started together are both
     /// resolved before either has written a byte, so the disk cannot tell
     /// them apart, and WebKit cancelled the second. Decided here, on the main
     /// actor and before `willWrite`, so no third can slip between.
-    func claim(_ url: URL) -> URL {
-        let taken = Set(items.filter(\.isLive).compactMap(\.destination))
+    func claim(_ url: URL, for item: DownloadItem? = nil) -> URL {
+        let taken = Set(items.filter { $0.isLive && $0 !== item }.compactMap(\.destination))
         guard taken.contains(url) else { return url }
         let manager = FileManager.default
         return DownloadDestination.unique(url) { candidate in
@@ -382,9 +392,11 @@ extension DownloadManager {
         for task in live {
             halt(task) { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
         }
+        for item in items where segments[item.id] != nil && !item.isPrivate { pauseSegments(of: item) }
         // `paused` takes each out of `tasks` as WebKit answers.
         let deadline = ContinuousClock.now + timeout
-        while live.contains(where: { tasks[ObjectIdentifier($0.download)] != nil }), ContinuousClock.now < deadline {
+        while live.contains(where: { tasks[ObjectIdentifier($0.download)] != nil }) || !segments.isEmpty,
+              ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
         await persistence?.drain()
@@ -413,6 +425,11 @@ extension DownloadManager {
 
     // MARK: - Called back by `DownloadTask`
 
+    /// Lets go of a download WebKit no longer carries for us.
+    func release(_ task: DownloadTask) {
+        tasks[ObjectIdentifier(task.download)] = nil
+    }
+
     /// WebKit reports progress per chunk received, which on a fast
     /// connection is hundreds of times a second. Passed straight on, every
     /// report re-read every row and restarted the bar's travel before it
@@ -440,6 +457,14 @@ extension DownloadManager {
 
     func finished(_ item: DownloadItem, download: WKDownload) {
         tasks[ObjectIdentifier(download)] = nil
+        complete(item)
+    }
+
+    /// The bytes are all in the partial, whichever path fetched them.
+    func complete(_ item: DownloadItem) {
+        if let since = item.writingSince, let bytes = item.progress?.completedUnitCount, bytes > 0 {
+            lastBytesPerSecond = Double(bytes) / max(Date().timeIntervalSince(since), 0.001)
+        }
         if let partial = item.partialURL, let destination = item.destination {
             item.finish(at: Self.moveIntoPlace(partial, to: destination))
         } else {

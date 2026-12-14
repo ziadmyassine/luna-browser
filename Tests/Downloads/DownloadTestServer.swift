@@ -5,7 +5,8 @@
 //  A local HTTP server with one large file, for the tests that need WebKit to
 //  really download, be stopped part-way and resume. A plain body goes out
 //  slowly so a test can stop it in the middle; a `Range` request is answered
-//  with a 206 at full speed. Same `NWListener` shape as `ErrorPageReloadTests`.
+//  with a 206 at full speed, `bytes=a-b` as well as `bytes=a-`. Same
+//  `NWListener` shape as `ErrorPageReloadTests`.
 //
 
 import Foundation
@@ -25,6 +26,11 @@ final class DownloadTestServer {
     var dropAfter: Int?
     /// The status a request without `Range` is answered with.
     var status = 200
+    /// Answers a `Range` request with a 200 and the whole file, as a server
+    /// that does not do ranges.
+    var ignoresRange = false
+    /// Sends range bodies at the same pace as plain ones.
+    var pacesRanges = false
     /// Header blocks of every request received, in order, names lower-cased.
     private(set) var requests: [[String: String]] = []
     private let listener: NWListener
@@ -76,26 +82,33 @@ final class DownloadTestServer {
 
     private func respond(to headers: [String: String], on connection: NWConnection) {
         requests.append(headers)
-        let start = headers["range"].flatMap(Self.rangeStart) ?? 0
-        var head = start > 0 ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 \(status) Status\r\n"
+        let range = ignoresRange ? nil : headers["range"].flatMap { Self.range($0, size: size) }
+        let body = range ?? 0 ..< size
+        var head = range == nil ? "HTTP/1.1 \(status) Status\r\n" : "HTTP/1.1 206 Partial Content\r\n"
         head += "Content-Type: application/octet-stream\r\n"
         head += "Content-Disposition: attachment; filename=\"big.bin\"\r\n"
         head += "Accept-Ranges: bytes\r\n"
         if let etag { head += "ETag: \(etag)\r\n" }
-        if start > 0 { head += "Content-Range: bytes \(start)-\(size - 1)/\(size)\r\n" }
-        head += "Content-Length: \(size - start)\r\nConnection: close\r\n\r\n"
+        if let range { head += "Content-Range: bytes \(range.lowerBound)-\(range.upperBound - 1)/\(size)\r\n" }
+        head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8), completion: .idempotent)
-        send(from: start, on: connection, paced: start == 0)
+        send(from: body.lowerBound, to: body.upperBound, on: connection, paced: range == nil || pacesRanges)
     }
 
-    private static func rangeStart(_ value: String) -> Int? {
+    /// `bytes=a-` or `bytes=a-b`, as the bytes it names. `bytes=0-` asks for
+    /// the whole file and is answered as a plain request.
+    private static func range(_ value: String, size: Int) -> Range<Int>? {
         guard value.hasPrefix("bytes=") else { return nil }
-        return Int(value.dropFirst("bytes=".count).prefix { $0.isNumber })
+        let bounds = value.dropFirst("bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard let start = bounds.first.flatMap({ Int($0) }), start < size else { return nil }
+        let end = bounds.dropFirst().first.flatMap { Int($0) }.map { min($0 + 1, size) } ?? size
+        if start == 0, end == size { return nil }
+        return start ..< end
     }
 
     /// 128 KB every 25 ms when paced, about 5 MB/s.
-    private func send(from offset: Int, on connection: NWConnection, paced: Bool) {
-        guard offset < size, connection.state == .ready || connection.state == .preparing else {
+    private func send(from offset: Int, to limit: Int, on connection: NWConnection, paced: Bool) {
+        guard offset < limit, connection.state == .ready || connection.state == .preparing else {
             connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
             return
         }
@@ -103,7 +116,7 @@ final class DownloadTestServer {
             connection.cancel()
             return
         }
-        let end = min(offset + 128 * 1024, size)
+        let end = min(offset + 128 * 1024, limit)
         let chunk = Data((offset ..< end).map(Self.byte(at:)))
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             MainActor.assumeIsolated {
@@ -113,10 +126,10 @@ final class DownloadTestServer {
                 }
                 if paced {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
-                        MainActor.assumeIsolated { self.send(from: end, on: connection, paced: paced) }
+                        MainActor.assumeIsolated { self.send(from: end, to: limit, on: connection, paced: paced) }
                     }
                 } else {
-                    self.send(from: end, on: connection, paced: paced)
+                    self.send(from: end, to: limit, on: connection, paced: paced)
                 }
             }
         })

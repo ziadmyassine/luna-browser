@@ -91,8 +91,10 @@ final class DownloadTask: NSObject, WKDownloadDelegate {
         guard let decided = await DownloadDestination.decide(name, ask: { name, folder in
             await Self.askWhereToSave(name, in: folder, window: window)
         }) else { return nil }
-        let destination = manager.claim(decided)
+        let destination = manager.claim(decided, for: item)
         let partial = DownloadDestination.partial(for: destination)
+        // Nil cancels WebKit's request; the slices fetch the file instead.
+        if manager.segment(self, response: response, destination: destination, partial: partial) { return nil }
         item.willWrite(to: destination, partial: partial, progress: download.progress, response: response)
         observeProgress(download.progress)
         manager.started(item)

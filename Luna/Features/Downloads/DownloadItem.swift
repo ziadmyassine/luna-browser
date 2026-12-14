@@ -74,6 +74,14 @@ final class DownloadItem {
     /// How far it got, for a row that has no live `progress`: a paused one.
     private(set) var bytesReceived: Int64 = 0
     private(set) var totalBytes: Int64 = -1
+    /// Where the bytes come from after redirects, which is where a slice
+    /// asks. Not kept across a quit: the request's URL redirects there again.
+    private(set) var sourceURL: URL?
+    /// When the bytes began arriving this time, for the rate `SegmentGate`
+    /// judges the next download by.
+    private(set) var writingSince: Date?
+    /// The server refused ranges of this file, so it stays with WebKit.
+    private(set) var staysWithWebKit = false
 
     init(
         id: UUID = UUID(),
@@ -123,7 +131,7 @@ final class DownloadItem {
         totalBytes = record.totalBytes
         resumeData = record.resumeData
         state = switch record.state {
-        case .paused where record.resumeData != nil: .paused
+        case .paused where record.resumeData != nil || isResumable: .paused
         case .interrupted: .failed(DownloadInterruptReason(stored: record.reason))
         default: .failed(.crash)
         }
@@ -141,13 +149,23 @@ final class DownloadItem {
         let http = response as? HTTPURLResponse
         etag = http?.value(forHTTPHeaderField: "ETag")
         lastModified = http?.value(forHTTPHeaderField: "Last-Modified")
+        sourceURL = response?.url
+        writingSince = Date()
     }
 
-    /// Picked up again from resume data: WebKit does not ask for a destination
-    /// a second time, so the one already decided stands.
+    /// Picked up again from resume data, or from the bytes on disk: WebKit
+    /// does not ask for a destination a second time, so the one already
+    /// decided stands.
     func resumed(progress: Progress) {
         self.progress = progress
         state = .inProgress
+        writingSince = Date()
+    }
+
+    /// Ranges were refused: the next start is WebKit's, from the first byte.
+    func stayWithWebKit() {
+        staysWithWebKit = true
+        resumeData = nil
     }
 
     /// `url` is where the whole file ended up, which is the destination unless
