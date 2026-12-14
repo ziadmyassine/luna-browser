@@ -6,7 +6,8 @@
 //  really download, be stopped part-way and resume. A plain body goes out
 //  slowly so a test can stop it in the middle; a `Range` request is answered
 //  with a 206 at full speed, `bytes=a-b` as well as `bytes=a-`. Same
-//  `NWListener` shape as `ErrorPageReloadTests`.
+//  `NWListener` shape as `ErrorPageReloadTests`. Paths in `files` are served
+//  from there instead, at full speed and with ranges, for the video tests.
 //
 
 import Foundation
@@ -31,7 +32,11 @@ final class DownloadTestServer {
     var ignoresRange = false
     /// Sends range bodies at the same pace as plain ones.
     var pacesRanges = false
-    /// Header blocks of every request received, in order, names lower-cased.
+    /// Bodies by path (`/hls/master.m3u8`). With any set, a path not here
+    /// is a 404 rather than the big file.
+    var files: [String: Data] = [:]
+    /// Header blocks of every request received, in order, names lower-cased,
+    /// with the request's path under `:path`.
     private(set) var requests: [[String: String]] = []
     private let listener: NWListener
 
@@ -57,6 +62,8 @@ final class DownloadTestServer {
 
     func stop() { listener.cancel() }
 
+    func clearRequests() { requests = [] }
+
     private func accept(_ connection: NWConnection) {
         connection.start(queue: .main)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
@@ -72,7 +79,10 @@ final class DownloadTestServer {
 
     private static func headers(_ head: String) -> [String: String] {
         var headers: [String: String] = [:]
-        for line in head.components(separatedBy: "\r\n").dropFirst() {
+        let lines = head.components(separatedBy: "\r\n")
+        let target = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+        headers[":path"] = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? target
+        for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let name = line[..<colon].lowercased()
             headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
@@ -82,6 +92,7 @@ final class DownloadTestServer {
 
     private func respond(to headers: [String: String], on connection: NWConnection) {
         requests.append(headers)
+        if !files.isEmpty { return serveFile(headers, on: connection) }
         let range = ignoresRange ? nil : headers["range"].flatMap { Self.range($0, size: size) }
         let body = range ?? 0 ..< size
         var head = range == nil ? "HTTP/1.1 \(status) Status\r\n" : "HTTP/1.1 206 Partial Content\r\n"
@@ -93,6 +104,20 @@ final class DownloadTestServer {
         head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8), completion: .idempotent)
         send(from: body.lowerBound, to: body.upperBound, on: connection, paced: range == nil || pacesRanges)
+    }
+
+    private func serveFile(_ headers: [String: String], on connection: NWConnection) {
+        guard let body = files[headers[":path"] ?? ""] else {
+            let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8), isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        let range = headers["range"].flatMap { Self.range($0, size: body.count) }
+        var head = range == nil ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 206 Partial Content\r\n"
+        if let range { head += "Content-Range: bytes \(range.lowerBound)-\(range.upperBound - 1)/\(body.count)\r\n" }
+        let slice = range.map { body.subdata(in: $0) } ?? body
+        head += "Content-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + slice, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
     }
 
     /// `bytes=a-` or `bytes=a-b`, as the bytes it names. `bytes=0-` asks for

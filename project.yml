@@ -145,6 +145,13 @@ targets:
     # whole, so a test file inside one would ship inside the app.
     sources:
       - path: Tests
+        excludes:
+          - Downloads/Fixtures
+      # A folder reference: the stream's playlists share names (`index.m3u8`)
+      # and only keep apart in their own folders.
+      - path: Tests/Downloads/Fixtures/hls
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Luna
 

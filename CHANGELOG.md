@@ -7,6 +7,7 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-14
 
+- **Download a video the page is playing**: File ▸ Download Video… (also in the Command Bar) finds the streamed video on the page, lets you pick a quality such as 1080p, and saves it as one .mp4 in your Downloads folder, using the cookies of the Space the page is in. Copy-protected videos and live streams are not downloaded; a toast says which it is.
 - **Download every file a page links to**: File ▸ Download Linked Files… (also in the Command Bar) lists the page's file links by type, such as "PDF (12)" or "ZIP (3)". Switch on the types you want and Luna downloads them, three at a time, into the Downloads list.
 - **Retry after a crash continues the download**: a download cut off by a crash or a forced quit used to start again from nothing when you pressed Retry. It now continues from the bytes already on disk, when the server says the file has not changed.
 - **Pause downloads, three at a time**: a download in the list has a Pause button, and a paused one picks up from where it stopped when you press Resume. Luna runs three downloads at once; more wait their turn and start, oldest first, as one finishes. A download from a server that can't continue where it left off says "restarts if paused" before you pause it, and runs even when three are already going. A failed download says why in a few words: "Connection lost", "Couldn't save the file", or "Server didn't send the file (403)". A link that answers with an error page no longer saves that page as the file.

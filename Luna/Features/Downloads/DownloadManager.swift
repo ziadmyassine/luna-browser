@@ -57,6 +57,10 @@ final class DownloadManager {
     /// Downloads fetched in slices outside WebKit, by item.
     var segments: [UUID: SegmentedRun] = [:]
 
+    /// Rows that are HLS videos, by item, for as long as the row is there:
+    /// Retry starts the same grab again.
+    var videos: [UUID: VideoGrab] = [:]
+
     /// The last finished download's rate, which `SegmentGate` judges the
     /// time a new one has left by.
     var lastBytesPerSecond: Double?
@@ -185,6 +189,7 @@ final class DownloadManager {
     /// A row that goes before its file was whole takes its bytes with it, or
     /// they sit in the Downloads folder as a `.lunadownload` nobody can open.
     private func forgetPartial(of item: DownloadItem) {
+        videos.removeValue(forKey: item.id)?.discard()
         guard item.state != .inProgress, item.state != .finished else { return }
         persistence?.delete(item)
         if let partial = item.partialURL { SegmentedDownload.remove(partial: partial) }
@@ -198,6 +203,7 @@ final class DownloadManager {
             halt(task) { _ in }
         }
         for item in items where item.session === session { segments.removeValue(forKey: item.id)?.stop {} }
+        for item in items where item.session === session { videos.removeValue(forKey: item.id)?.discard() }
         for item in items where item.session === session { queue.remove(item.id) }
         items.removeAll { $0.session === session }
         onChange?()
@@ -277,7 +283,7 @@ extension DownloadManager {
             onChange?()
             return
         }
-        if segments[item.id] != nil { return pauseSegments(of: item) }
+        if pauseOutsideWebKit(item) { return }
         guard item.state == .inProgress, item.destination != nil,
               let task = tasks.values.first(where: { $0.item === item })
         else { return }
@@ -285,6 +291,10 @@ extension DownloadManager {
     }
 
     private func start(_ item: DownloadItem) {
+        if videos[item.id] != nil { startVideo(item) } else { startInWebKit(item) }
+    }
+
+    private func startInWebKit(_ item: DownloadItem) {
         guard let webView = resumingWebView(for: item) else {
             // Its window has gone. Left queued it would wait for good.
             if item.state == .queued { item.pause(resumeData: item.resumeData) }
@@ -393,6 +403,8 @@ extension DownloadManager {
             halt(task) { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
         }
         for item in items where segments[item.id] != nil && !item.isPrivate { pauseSegments(of: item) }
+        // Nothing of a grab survives a quit, so its files go now.
+        for grab in videos.values { grab.discard() }
         // `paused` takes each out of `tasks` as WebKit answers.
         let deadline = ContinuousClock.now + timeout
         while live.contains(where: { tasks[ObjectIdentifier($0.download)] != nil }) || !segments.isEmpty,

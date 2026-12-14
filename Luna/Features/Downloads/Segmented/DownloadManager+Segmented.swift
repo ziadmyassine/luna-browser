@@ -153,7 +153,7 @@ extension DownloadManager {
 
     // MARK: What the slices send
 
-    private func spaceStore(of item: DownloadItem) -> WKWebsiteDataStore? {
+    func spaceStore(of item: DownloadItem) -> WKWebsiteDataStore? {
         guard let session = item.session, let spaceID = item.spaceID else { return nil }
         return session.dataStore(forSpace: spaceID)
     }
@@ -176,7 +176,11 @@ extension DownloadManager {
     /// https to http. The request's own Referer wins.
     static func referer(for item: DownloadItem, to source: URL) -> String? {
         if let referer = item.request?.value(forHTTPHeaderField: "Referer") { return referer }
-        guard let page = item.pageURL, let scheme = page.scheme, let host = page.host() else { return nil }
+        return referer(from: item.pageURL, to: source)
+    }
+
+    nonisolated static func referer(from page: URL?, to source: URL) -> String? {
+        guard let page, let scheme = page.scheme, let host = page.host() else { return nil }
         if scheme == "https", source.scheme == "http" { return nil }
         let port = page.port.map { ":\($0)" } ?? ""
         let sameOrigin = scheme == source.scheme && host == source.host() && page.port == source.port

@@ -141,16 +141,10 @@ final class SegmentedDownload {
                 MainActor.assumeIsolated { self?.handle(event) }
             }
         }
-        let configuration = URLSessionConfiguration.ephemeral
-        // The Space's cookies are sent by hand; nothing is stored or cached.
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         queue.qualityOfService = .userInitiated
-        let session = URLSession(configuration: configuration, delegate: sink, delegateQueue: queue)
+        let session = URLSession(configuration: Self.configuration, delegate: sink, delegateQueue: queue)
         self.session = session
         self.sink = sink
         guard !pending.isEmpty else { return finish(.finished) }
@@ -163,6 +157,17 @@ final class SegmentedDownload {
             running.insert(slice.index)
             task.resume()
         }
+    }
+
+    /// For a fetch outside WebKit: the Space's cookies are sent by hand, and
+    /// nothing is stored or cached. A video grab's segments go the same way.
+    nonisolated static var configuration: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return configuration
     }
 
     /// Stops every slice keeping what is on disk. `done` runs once the last
@@ -400,8 +405,6 @@ final class SliceSink: NSObject, URLSessionDataDelegate, Sendable {
         }
     }
 
-    /// Redirects keep the Space's cookies only on the same host; anywhere
-    /// else the request goes on without them.
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -409,11 +412,17 @@ final class SliceSink: NSObject, URLSessionDataDelegate, Sendable {
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
+        completionHandler(Self.redirect(request, from: task))
+    }
+
+    /// Redirects keep the Space's cookies only on the same host; anywhere
+    /// else the request goes on without them.
+    static func redirect(_ request: URLRequest, from task: URLSessionTask) -> URLRequest {
         var request = request
         if request.url?.host() != task.originalRequest?.url?.host() {
             request.setValue(nil, forHTTPHeaderField: "Cookie")
         }
-        completionHandler(request)
+        return request
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
