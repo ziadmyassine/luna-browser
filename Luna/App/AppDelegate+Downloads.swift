@@ -61,11 +61,11 @@ extension AppDelegate {
         // another Space, because a list that opens without the row it opened
         // for is worse than no list at all.
         manager.onBegin = { [weak self] item in
-            guard let self, item.spaceID == front?.activeSpaceID else { return }
+            guard let self, item.announcesItself, item.spaceID == front?.activeSpaceID else { return }
             announceDownload(item)
         }
         manager.onFinish = { [weak self] item in
-            guard let self, item.spaceID == front?.activeSpaceID else { return }
+            guard let self, item.announcesItself, item.spaceID == front?.activeSpaceID else { return }
             announceCompletion()
         }
         return (manager, panel)
@@ -99,7 +99,7 @@ extension AppDelegate {
     /// collapsed sidebar is still the sidebar layout — its button is parked
     /// off-screen and everything here falls back to the corner it would have
     /// been in.
-    private struct DownloadsSite {
+    struct DownloadsSite {
         let anchor: NSView
         let catcher: NSView
         /// Which way a pop-out grows out of the button — and, because it is the
@@ -109,7 +109,7 @@ extension AppDelegate {
         let edge: PopoutEdge
     }
 
-    private func downloadsSite() -> DownloadsSite? {
+    func downloadsSite() -> DownloadsSite? {
         switch Settings.chromeLayout {
         case .topBar:
             guard let bar = topBar, let anchor = bar.downloadsAnchor else { return nil }

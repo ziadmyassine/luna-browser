@@ -2,10 +2,10 @@
 //  BrowserCommand+Pages.swift
 //  Luna
 //
-//  The table's entries for a page's paper and sound: §15.5's Print and
-//  Download PDF, §18.4a's Mute All. Part of `BrowserCommand.all` like any
-//  other; a file of their own only to keep the type's body under the
-//  linter's length.
+//  The table's entries for a page's paper, files and sound: §15.5's Print
+//  and Download PDF, Download Linked Files, §18.4a's Mute All. Part of
+//  `BrowserCommand.all` like any other; a file of their own only to keep the
+//  type's body under the linter's length.
 //
 
 import AppKit
@@ -16,6 +16,11 @@ extension BrowserCommand {
     static let downloadPDF = BrowserCommand(
         "downloadPDF", "Download PDF", #selector(AppDelegate.downloadPDF(_:)),
         symbol: "arrow.down.doc", keywords: ["save pdf", "pdf"]
+    )
+    /// The page's file links, chosen by type and queued (`LinkPicker`).
+    static let downloadLinkedFiles = BrowserCommand(
+        "downloadLinkedFiles", "Download Linked Files…", #selector(AppDelegate.downloadLinkedFiles(_:)),
+        symbol: LinkPicker.Glyph.header, keywords: ["download all", "links", "files", "batch", "pdf", "zip"]
     )
     /// Every Mac's ⌘P. A PDF in the viewer prints as its own pages.
     static let printPage = BrowserCommand(

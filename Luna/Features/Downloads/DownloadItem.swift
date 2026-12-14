@@ -82,6 +82,9 @@ final class DownloadItem {
     private(set) var writingSince: Date?
     /// The server refused ranges of this file, so it stays with WebKit.
     private(set) var staysWithWebKit = false
+    /// Whether its start and its finish are thrown at the Downloads button.
+    /// Off for a batch, which opens the list once (`DownloadManager.enqueue`).
+    var announcesItself = true
 
     init(
         id: UUID = UUID(),

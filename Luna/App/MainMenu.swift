@@ -196,7 +196,7 @@ enum MainMenu {
             items(.closeWindow),
             // Where every Mac app keeps Print: last.
             [.separator()],
-            items(.downloadPDF), items(.printPage)
+            items(.downloadLinkedFiles), items(.downloadPDF), items(.printPage)
         ]))
     }
 
