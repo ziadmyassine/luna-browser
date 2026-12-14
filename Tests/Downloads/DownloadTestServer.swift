@@ -23,6 +23,8 @@ final class DownloadTestServer {
     /// Hangs up after this many bytes of a body, the way a dropped
     /// connection does.
     var dropAfter: Int?
+    /// The status a request without `Range` is answered with.
+    var status = 200
     /// Header blocks of every request received, in order, names lower-cased.
     private(set) var requests: [[String: String]] = []
     private let listener: NWListener
@@ -75,7 +77,7 @@ final class DownloadTestServer {
     private func respond(to headers: [String: String], on connection: NWConnection) {
         requests.append(headers)
         let start = headers["range"].flatMap(Self.rangeStart) ?? 0
-        var head = start > 0 ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n"
+        var head = start > 0 ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 \(status) Status\r\n"
         head += "Content-Type: application/octet-stream\r\n"
         head += "Content-Disposition: attachment; filename=\"big.bin\"\r\n"
         head += "Accept-Ranges: bytes\r\n"

@@ -58,6 +58,7 @@ extension ExtensionsCenter: ExtensionServices {
         case .inProgress: .inProgress
         case .finished: .complete
         case .failed, .cancelled, .paused: .interrupted
+        case .queued: .inProgress
         }
         return ExtensionDownload(
             id: item.id,

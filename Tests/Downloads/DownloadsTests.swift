@@ -205,3 +205,66 @@ final class DownloadsAnnounceTests: XCTestCase {
         XCTAssertTrue(item.icon === item.icon)
     }
 }
+
+@MainActor
+final class DownloadsRowTests: XCTestCase {
+
+    /// §15.3's trailing glyph follows the row's state: a live or waiting
+    /// download offers Pause, a paused one Resume, a failed one Retry.
+    func testTheTrailingGlyphPausesAndResumes() {
+        func glyph(_ item: DownloadItem) -> RowGlyphView { DownloadsPanelRowView(item: item).trailingGlyph }
+        let live = DownloadItem(request: URLRequest(url: URL(string: "https://example.com/big.bin")!), pageURL: nil, filename: "big.bin", spaceID: nil)
+        live.willWrite(to: URL(filePath: "/tmp/big.bin"), progress: nil)
+        XCTAssertFalse(glyph(live).isHidden, "a live download offers nothing to press")
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Pause")
+        XCTAssertNotNil(glyph(live).image, "no such symbol")
+
+        live.pause(resumeData: Data([1]))
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Resume")
+        XCTAssertNotNil(glyph(live).image, "no such symbol")
+
+        live.queue(resumeData: Data([1]))
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Pause")
+
+        live.fail(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), resumeData: nil)
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Retry")
+    }
+
+    /// Pause sits where Show in Finder and Retry sit, so the column does not
+    /// move as a row changes state, and the longest status line stops short
+    /// of it rather than running under it.
+    func testThePauseGlyphHoldsTheSameColumn() throws {
+        let request = URLRequest(url: URL(string: "https://example.com/big.bin")!)
+        let width = Tokens.Metric.downloadsPanel.width
+        func laidOut(_ item: DownloadItem) -> DownloadsPanelRowView {
+            let row = DownloadsPanelRowView(item: item)
+            row.frame = NSRect(x: 0, y: 0, width: width, height: 80)
+            row.layoutSubtreeIfNeeded()
+            row.frame.size.height = row.fittingSize.height
+            row.layoutSubtreeIfNeeded()
+            return row
+        }
+        func glyphFrame(_ row: DownloadsPanelRowView) -> NSRect {
+            row.convert(row.trailingGlyph.bounds, from: row.trailingGlyph)
+        }
+
+        let live = DownloadItem(request: request, pageURL: nil, filename: String(repeating: "statement-", count: 8) + ".pdf", spaceID: nil)
+        let progress = Progress(totalUnitCount: 240_000_000)
+        progress.completedUnitCount = 18_400_000
+        live.willWrite(to: URL(filePath: "/tmp/big.bin"), progress: progress)
+        let liveRow = laidOut(live)
+        let failed = DownloadItem(request: request, pageURL: nil, filename: "big.bin", spaceID: nil)
+        failed.fail(.network, resumeData: nil)
+        let failedRow = laidOut(failed)
+
+        XCTAssertEqual(glyphFrame(liveRow), glyphFrame(failedRow), "the glyph moved between states")
+        XCTAssertEqual(glyphFrame(liveRow).width, Tokens.Metric.rowTrailingChip.width)
+        let texts = liveRow.subviews.flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? NSTextField }
+        XCTAssertEqual(texts.count, 2)
+        for text in texts {
+            let frame = liveRow.convert(text.bounds, from: text)
+            XCTAssertLessThanOrEqual(frame.maxX, glyphFrame(liveRow).minX, "\(text.stringValue) runs under the glyph")
+        }
+        XCTAssertTrue(texts.contains { $0.stringValue.hasSuffix("restarts if paused") })
+    }
+}

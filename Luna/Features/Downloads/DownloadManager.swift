@@ -54,6 +54,22 @@ final class DownloadManager {
     /// Strong references to the per-download delegates. See trap 1.
     private var tasks: [ObjectIdentifier: DownloadTask] = [:]
 
+    /// Three at a time; the rest wait here, parked with their resume data.
+    var queue = DownloadQueue()
+
+    /// Downloads holding a slot: every live one, including those WebKit has
+    /// not yet asked for a destination.
+    var running: Int { items.count(where: { $0.state == .inProgress }) }
+
+    /// Downloads WebKit is still carrying.
+    var liveTasks: Int { tasks.count }
+
+    /// Set by `flush`, which stops downloads to quit rather than to make room.
+    private var isQuitting = false
+
+    /// See `progressChanged`.
+    private var isRefreshPending = false
+
     /// Where unfinished downloads are kept across a quit or a crash. Nil in
     /// tests that do not need it.
     var persistence: DownloadPersistence?
@@ -154,6 +170,7 @@ final class DownloadManager {
 
     func remove(_ item: DownloadItem) {
         items.removeAll { $0 === item }
+        queue.remove(item.id)
         forgetPartial(of: item)
         onChange?()
     }
@@ -171,8 +188,9 @@ final class DownloadManager {
     /// What already reached `~/Downloads` stays; it is the user's file.
     func forget(_ session: BrowserSession) {
         for task in tasks.values where task.item.session === session {
-            task.download.cancel()
+            halt(task) { _ in }
         }
+        for item in items where item.session === session { queue.remove(item.id) }
         items.removeAll { $0.session === session }
         onChange?()
     }
@@ -181,16 +199,88 @@ final class DownloadManager {
     /// history, and neither is another Space's list: the button is under the
     /// rows it clears.
     func clearCompleted(inSpace spaceID: UUID?) {
-        let cleared = items.filter { $0.state != .inProgress && $0.spaceID == spaceID }
+        let cleared = items.filter { !$0.isLive && $0.spaceID == spaceID }
         items.removeAll { item in cleared.contains { $0 === item } }
         cleared.forEach(forgetPartial(of:))
         onChange?()
     }
 
+    /// Every paused row, from the toast at launch.
+    func resumeAll() {
+        for item in items where item.state == .paused { retry(item) }
+    }
+
+    /// A web view whose cookies are those of the item's Space: one of its live
+    /// tabs, or one made off screen when the Space has none open. Spaces keep
+    /// separate jars, so the active tab's would send another account's
+    /// cookies. Nil once the item's session has gone.
+    func resumingWebView(for item: DownloadItem) -> WKWebView? {
+        guard let session = item.session else { return nil }
+        guard let spaceID = item.spaceID else {
+            return session.activeTabID.flatMap { session.controller(for: $0)?.webView }
+        }
+        let live = session.controllers.values.first { controller in
+            controller.webView != nil && session.tab(controller.id)?.spaceID == spaceID
+        }
+        if let webView = live?.webView { return webView }
+        return WebViewFactory.makeWebView(dataStore: session.dataStore(forSpace: spaceID))
+    }
+
+    /// The item's resume data pointed at its partial file, or nil when the
+    /// download has to start again: no data, no strong validator, the bytes
+    /// are gone, or the record no longer reads.
+    private func resumableData(for item: DownloadItem) -> Data? {
+        guard let data = item.resumeData, item.isResumable else { return nil }
+        guard let partial = item.partialURL else { return data }
+        guard FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)),
+              var resume = try? DownloadResumeData(data)
+        else { return nil }
+        resume.point(at: partial)
+        return try? resume.data()
+    }
+}
+
+// MARK: - Pause and the queue
+
+extension DownloadManager {
+
     /// Resume where the bytes stopped when the server allows it, otherwise
-    /// re-issue the original request (§15.1a).
+    /// re-issue the original request (§15.1a). With every slot taken it
+    /// waits its turn instead.
     func retry(_ item: DownloadItem) {
-        guard item.canRetry, let webView = resumingWebView(for: item) else { return }
+        guard item.canRetry else { return }
+        guard queue.hasRoom(running: running) else {
+            item.queue(resumeData: item.resumeData)
+            queue.park(item.id)
+            persistence?.save(item)
+            onChange?()
+            return
+        }
+        start(item)
+    }
+
+    /// Stops a download keeping its resume data, or takes a waiting one out of
+    /// the queue. Resume is `retry`.
+    func pause(_ item: DownloadItem) {
+        if item.state == .queued {
+            queue.remove(item.id)
+            item.pause(resumeData: item.resumeData)
+            persistence?.save(item)
+            onChange?()
+            return
+        }
+        guard item.state == .inProgress, item.destination != nil,
+              let task = tasks.values.first(where: { $0.item === item })
+        else { return }
+        halt(task) { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
+    }
+
+    private func start(_ item: DownloadItem) {
+        guard let webView = resumingWebView(for: item) else {
+            // Its window has gone. Left queued it would wait for good.
+            if item.state == .queued { item.pause(resumeData: item.resumeData) }
+            return
+        }
         let resumeData = resumableData(for: item)
         if resumeData == nil {
             guard item.request != nil else { return }
@@ -219,43 +309,65 @@ final class DownloadManager {
         }
     }
 
-    /// Every paused row, from the toast at launch.
-    func resumeAll() {
-        for item in items where item.state == .paused { retry(item) }
-    }
-
-    /// A web view whose cookies are those of the item's Space: one of its live
-    /// tabs, or one made off screen when the Space has none open. Spaces keep
-    /// separate jars, so the active tab's would send another account's
-    /// cookies. Nil once the item's session has gone.
-    func resumingWebView(for item: DownloadItem) -> WKWebView? {
-        guard let session = item.session else { return nil }
-        guard let spaceID = item.spaceID else {
-            return session.activeTabID.flatMap { session.controller(for: $0)?.webView }
+    /// Cancels keeping the resume data. WebKit answers a cancel through its
+    /// completion handler and never calls `didFailWithError` (measured on
+    /// macOS 26.5), so this is where the task is let go; a bare `cancel()`
+    /// left it in `tasks` for good.
+    private func halt(_ task: DownloadTask, then done: @escaping @MainActor (Data?) -> Void) {
+        task.pause { [weak self] resumeData in
+            self?.tasks[ObjectIdentifier(task.download)] = nil
+            done(resumeData)
+            self?.promote()
         }
-        let live = session.controllers.values.first { controller in
-            controller.webView != nil && session.tab(controller.id)?.spaceID == spaceID
+    }
+
+    /// Starts the oldest waiting downloads while there is room.
+    private func promote() {
+        guard !isQuitting else { return }
+        while queue.hasRoom(running: running), let id = queue.next() {
+            guard let item = items.first(where: { $0.id == id && $0.state == .queued }) else { continue }
+            start(item)
         }
-        if let webView = live?.webView { return webView }
-        return WebViewFactory.makeWebView(dataStore: session.dataStore(forSpace: spaceID))
     }
 
-    /// The item's resume data pointed at its partial file, or nil when the
-    /// download has to start again: no data, no strong validator, the bytes
-    /// are gone, or the record no longer reads.
-    private func resumableData(for item: DownloadItem) -> Data? {
-        guard let data = item.resumeData,
-              ResumePolicy.decide(etag: item.etag, lastModified: item.lastModified) == .resume
-        else { return nil }
-        guard let partial = item.partialURL else { return data }
-        guard FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)),
-              var resume = try? DownloadResumeData(data)
-        else { return nil }
-        resume.point(at: partial)
-        return try? resume.data()
+    /// `url`, or Finder's next number when another download is already
+    /// bound for it. Two files of one name started together are both
+    /// resolved before either has written a byte, so the disk cannot tell
+    /// them apart, and WebKit cancelled the second. Decided here, on the main
+    /// actor and before `willWrite`, so no third can slip between.
+    func claim(_ url: URL) -> URL {
+        let taken = Set(items.filter(\.isLive).compactMap(\.destination))
+        guard taken.contains(url) else { return url }
+        let manager = FileManager.default
+        return DownloadDestination.unique(url) { candidate in
+            taken.contains(candidate)
+                || manager.fileExists(atPath: candidate.path(percentEncoded: false))
+                || manager.fileExists(atPath: DownloadDestination.partial(for: candidate).path(percentEncoded: false))
+        }
     }
 
-    // MARK: - Quit and launch
+    /// Whether a download whose destination was just decided has to wait.
+    /// It is one of the running ones already, hence the one taken off.
+    func mustWait(_ item: DownloadItem) -> Bool {
+        queue.admit(running: running - 1, resumable: item.isResumable) == .park
+    }
+
+    /// Stops a download WebKit has just started writing and puts it at the
+    /// back of the queue.
+    func park(_ task: DownloadTask) {
+        halt(task) { [weak self] resumeData in
+            guard let self else { return }
+            task.item.queue(resumeData: resumeData)
+            queue.park(task.item.id)
+            persistence?.save(task.item)
+            onChange?()
+        }
+    }
+}
+
+// MARK: - Quit and launch
+
+extension DownloadManager {
 
     /// Stops every live download keeping WebKit's resume data, and writes
     /// it down, so the next launch can pick them up. For quitting only:
@@ -265,9 +377,10 @@ final class DownloadManager {
     /// quit that hangs. A download that has not answered by then is left to
     /// WebKit and comes back as stopped, which Retry starts again.
     func flush(timeout: Duration = .seconds(2)) async {
+        isQuitting = true
         let live = tasks.values.filter { !$0.item.isPrivate && $0.item.destination != nil }
         for task in live {
-            task.pause { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
+            halt(task) { [weak self] resumeData in self?.paused(task, resumeData: resumeData) }
         }
         // `paused` takes each out of `tasks` as WebKit answers.
         let deadline = ContinuousClock.now + timeout
@@ -278,10 +391,8 @@ final class DownloadManager {
     }
 
     private func paused(_ task: DownloadTask, resumeData: Data?) {
-        tasks[ObjectIdentifier(task.download)] = nil
         let item = task.item
-        let usable = ResumePolicy.decide(etag: item.etag, lastModified: item.lastModified) == .resume
-        item.pause(resumeData: usable ? resumeData : nil)
+        item.pause(resumeData: item.isResumable ? resumeData : nil)
         persistence?.save(item)
         onChange?()
     }
@@ -309,7 +420,7 @@ final class DownloadManager {
     /// the list: the flight of the next file stuttered and its click waited.
     /// So reports are gathered into one refresh per `loadLineAdvance`, the
     /// time the bar takes to reach a value, which lets each travel finish.
-    fileprivate func progressChanged() {
+    func progressChanged() {
         guard onChange != nil, !isRefreshPending else { return }
         isRefreshPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + Tokens.Motion.loadLineAdvance.duration) { [weak self] in
@@ -319,17 +430,15 @@ final class DownloadManager {
         }
     }
 
-    private var isRefreshPending = false
-
     /// The destination is decided and the first byte is on its way. See
     /// `onBegin` for why this is not `begin`.
-    fileprivate func started(_ item: DownloadItem) {
+    func started(_ item: DownloadItem) {
         persistence?.save(item)
         onChange?()
         onBegin?(item)
     }
 
-    fileprivate func finished(_ item: DownloadItem, download: WKDownload) {
+    func finished(_ item: DownloadItem, download: WKDownload) {
         tasks[ObjectIdentifier(download)] = nil
         if let partial = item.partialURL, let destination = item.destination {
             item.finish(at: Self.moveIntoPlace(partial, to: destination))
@@ -344,18 +453,26 @@ final class DownloadManager {
         // already standing open on the button is already showing this row
         // finish, and `onFinish`'s host does nothing in that case.
         onFinish?(item)
+        promote()
     }
 
-    fileprivate func cancelled(_ task: DownloadTask, resumeData: Data?) {
+    func cancelled(_ task: DownloadTask, resumeData: Data?) {
         guard tasks.removeValue(forKey: ObjectIdentifier(task.download)) != nil else { return }
-        task.item.fail(CocoaError(.userCancelled), resumeData: resumeData)
+        task.item.fail(.user, resumeData: resumeData)
         persistence?.save(task.item)
         onChange?()
+        promote()
     }
 
-    fileprivate func failed(_ item: DownloadItem, download: WKDownload, error: any Error, resumeData: Data?) {
+    func failed(_ item: DownloadItem, download: WKDownload, error: any Error, resumeData: Data?) {
         // A download `flush` paused has already been dealt with.
         guard tasks.removeValue(forKey: ObjectIdentifier(download)) != nil else { return }
+        defer { promote() }
+        // Refused at the destination for its status, and already says why.
+        if case .failed = item.state {
+            onChange?()
+            return
+        }
         if Self.wasHandedOff(item, error: error) {
             remove(item)
             return
@@ -432,177 +549,5 @@ final class DownloadManager {
         if let page = item.pageURL { properties[kLSQuarantineOriginURLKey as String] = page as NSURL }
         if let source = item.request?.url { properties[kLSQuarantineDataURLKey as String] = source as NSURL }
         return properties
-    }
-}
-
-// MARK: - The delegate WebKit talks to
-
-/// One per download, retained by `DownloadManager.tasks`. See trap 1.
-@MainActor
-private final class DownloadTask: NSObject, WKDownloadDelegate {
-
-    private unowned let manager: DownloadManager
-    let item: DownloadItem
-    let download: WKDownload
-    /// See `DownloadManager.adopt`.
-    private let webView: WKWebView?
-    private var progressObservation: NSKeyValueObservation?
-    /// The bar Finder and the Dock draw while the bytes arrive.
-    private var filePublisher: FileProgressPublisher?
-
-    init(manager: DownloadManager, item: DownloadItem, download: WKDownload, webView: WKWebView?) {
-        self.manager = manager
-        self.item = item
-        self.download = download
-        self.webView = webView
-        super.init()
-    }
-
-    /// Picked up from resume data, which goes on writing where it wrote before.
-    func resumed() {
-        item.resumed(progress: download.progress)
-        observeProgress(download.progress)
-    }
-
-    /// Finder's or the Dock's cancel. WebKit answers `cancel` through its
-    /// completion handler and does not call `didFailWithError` (measured on
-    /// macOS 26.5), so the row is told here. The resume data is kept for Retry.
-    func cancel() {
-        stopObserving()
-        download.cancel { [weak self] resumeData in
-            guard let self else { return }
-            manager.cancelled(self, resumeData: resumeData)
-        }
-    }
-
-    /// Cancels keeping the resume data, for a quit.
-    func pause(_ done: @escaping @MainActor (Data?) -> Void) {
-        stopObserving()
-        download.cancel { resumeData in done(resumeData) }
-    }
-
-    // MARK: Destination
-
-    func download(
-        _ download: WKDownload,
-        decideDestinationUsing response: URLResponse,
-        suggestedFilename: String
-    ) async -> URL? {
-        let name = DownloadDestination.sanitize(
-            item.requestedName ?? (suggestedFilename.isEmpty ? item.filename : suggestedFilename)
-        )
-
-        // §15.4 — ask before writing anything that runs when it is opened.
-        // Awaited here on purpose: WebKit holds the download until we answer,
-        // so a declined warning cancels it before a byte hits the disk.
-        let risky = DownloadRisk.isRisky(filename: name)
-        if let approved = await manager.agentApproval?(download.webView, name, risky) {
-            guard approved else { return nil }
-        } else if risky, await !confirmRisky(name) {
-            return nil
-        }
-
-        let window = download.webView?.window
-        guard let destination = await DownloadDestination.decide(name, ask: { name, folder in
-            await Self.askWhereToSave(name, in: folder, window: window)
-        }) else { return nil }
-        let partial = DownloadDestination.partial(for: destination)
-        item.willWrite(to: destination, partial: partial, progress: download.progress, response: response)
-        observeProgress(download.progress)
-        manager.started(item)
-        return partial
-    }
-
-    private func confirmRisky(_ name: String) async -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(localized: "Download “\(name)”?")
-        alert.informativeText = String(
-            localized: "This file can run programs on your Mac. Only open it if you trust where it came from."
-        )
-        alert.addButton(withTitle: String(localized: "Download"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        // Escape must map to Cancel, and the destructive answer must not be the
-        // one a stray Return press picks.
-        alert.buttons.last?.keyEquivalent = "\u{1b}"
-
-        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
-            return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
-        }
-        return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    /// A sheet on the window the download came from, so it reads as that
-    /// page's question; app-modal only when there is no such window.
-    private static func askWhereToSave(_ name: String, in folder: URL, window: NSWindow?) async -> URL? {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.directoryURL = folder
-        panel.canCreateDirectories = true
-        let response = if let window {
-            await panel.beginSheetModal(for: window)
-        } else {
-            panel.runModal()
-        }
-        return response == .OK ? panel.url : nil
-    }
-
-    // MARK: Progress (trap 3)
-
-    private func observeProgress(_ progress: Progress) {
-        publish(progress)
-        // WebKit updates `Progress` on the main thread; `assumeIsolated` states
-        // that rather than hiding it behind an unchecked conformance — same
-        // pattern as `TabController.attach`.
-        progressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.manager.progressChanged() }
-        }
-    }
-
-    private func publish(_ progress: Progress) {
-        filePublisher?.unpublish()
-        filePublisher = item.partialURL.map { partial in
-            FileProgressPublisher(mirroring: progress, fileURL: partial, icon: item.icon) { [weak self] in
-                self?.cancel()
-            }
-        }
-    }
-
-    private func stopObserving() {
-        progressObservation?.invalidate()
-        progressObservation = nil
-        filePublisher?.unpublish()
-        filePublisher = nil
-    }
-
-    // MARK: Completion
-
-    func downloadDidFinish(_ download: WKDownload) {
-        stopObserving()
-        manager.finished(item, download: download)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        stopObserving()
-        manager.failed(item, download: download, error: error, resumeData: resumeData)
-    }
-
-    // MARK: Redirects and auth
-
-    func download(
-        _ download: WKDownload,
-        decidedPolicyForHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> WKDownload.RedirectPolicy {
-        .allow
-    }
-
-    /// Without this the default is `rejectProtectionSpace`, which breaks every
-    /// download behind basic auth or a client certificate.
-    func download(
-        _ download: WKDownload,
-        respondTo challenge: URLAuthenticationChallenge
-    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        (.performDefaultHandling, nil)
     }
 }

@@ -26,12 +26,13 @@ final class DownloadItem {
     enum State: Equatable {
         case inProgress
         case finished
-        /// `localizedDescription` of the underlying error. Resumable when
-        /// `resumeData` is non-nil.
-        case failed(String)
+        /// Resumable when `resumeData` is non-nil.
+        case failed(DownloadInterruptReason)
         case cancelled
-        /// Stopped by a quit with its resume data, and offered again at launch.
+        /// Stopped with its resume data, by the user or by a quit.
         case paused
+        /// Parked with its resume data until one of `DownloadQueue.cap` slots frees.
+        case queued
     }
 
     let id: UUID
@@ -123,8 +124,8 @@ final class DownloadItem {
         resumeData = record.resumeData
         state = switch record.state {
         case .paused where record.resumeData != nil: .paused
-        case .interrupted: .failed(record.reason ?? String(localized: "Download stopped"))
-        default: .failed(String(localized: "Stopped when Luna closed"))
+        case .interrupted: .failed(DownloadInterruptReason(stored: record.reason))
+        default: .failed(.crash)
         }
     }
 
@@ -180,9 +181,18 @@ final class DownloadItem {
     }
 
     func fail(_ error: any Error, resumeData: Data?) {
+        fail(DownloadInterruptReason(error: error), resumeData: resumeData)
+    }
+
+    func fail(_ reason: DownloadInterruptReason, resumeData: Data?) {
         // A user-cancelled download is not a failure to show in red.
-        let cancelled = (error as NSError).code == NSUserCancelledError
-        state = cancelled ? .cancelled : .failed(error.localizedDescription)
+        state = reason == .user ? .cancelled : .failed(reason)
+        keepProgress(resumeData: resumeData)
+    }
+
+    /// Parked until a slot frees, by `DownloadManager`.
+    func queue(resumeData: Data?) {
+        state = .queued
         keepProgress(resumeData: resumeData)
     }
 
@@ -211,6 +221,16 @@ final class DownloadItem {
         resumeData = nil
     }
 
+    /// Running or waiting to: not something Clear takes away.
+    var isLive: Bool {
+        state == .inProgress || state == .queued
+    }
+
+    /// Whether the bytes so far can be continued, by the server's validators.
+    var isResumable: Bool {
+        ResumePolicy.decide(etag: etag, lastModified: lastModified) == .resume
+    }
+
     /// True when the file is on disk and can be opened or revealed.
     var isOnDisk: Bool {
         guard state == .finished, let destination else { return false }
@@ -222,7 +242,7 @@ final class DownloadItem {
     var canRetry: Bool {
         switch state {
         case .failed, .cancelled, .paused: resumeData != nil || request != nil
-        case .inProgress, .finished: false
+        case .inProgress, .finished, .queued: false
         }
     }
 
@@ -236,9 +256,10 @@ final class DownloadItem {
             let percent = progress.map { Int($0.fractionCompleted * 100) }
             return percent.map { String(localized: "\(filename), downloading, \($0) percent") }
                 ?? String(localized: "\(filename), downloading")
-        case let .failed(reason): return String(localized: "\(filename), download failed: \(reason)")
+        case let .failed(reason): return String(localized: "\(filename), download failed: \(reason.line)")
         case .cancelled: return String(localized: "\(filename), download cancelled")
         case .paused: return String(localized: "\(filename), download paused")
+        case .queued: return String(localized: "\(filename), waiting for other downloads")
         }
     }
 

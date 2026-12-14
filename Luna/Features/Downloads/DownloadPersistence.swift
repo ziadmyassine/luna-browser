@@ -34,10 +34,10 @@ final class DownloadPersistence {
         var reason: String?
         switch item.state {
         case .inProgress: state = .inProgress
-        case .paused: state = .paused
-        case let .failed(message):
+        case .paused, .queued: state = .paused
+        case let .failed(why):
             state = .interrupted
-            reason = message
+            reason = why.rawValue
         case .finished, .cancelled: return nil
         }
         return DownloadRecord(

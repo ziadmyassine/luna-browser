@@ -96,6 +96,7 @@ final class DownloadsPanelController: PopoutController {
         panel.onOpen = { [weak self] item in self?.manager.open(item) }
         panel.onReveal = { [weak self] item in self?.manager.reveal(item) }
         panel.onRetry = { [weak self] item in self?.manager.retry(item) }
+        panel.onPause = { [weak self] item in self?.manager.pause(item) }
         panel.onClear = { [weak self] in self?.manager.clearCompleted(inSpace: self?.spaceID) }
         return panel
     }

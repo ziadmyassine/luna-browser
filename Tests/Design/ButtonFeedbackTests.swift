@@ -96,6 +96,12 @@ final class ButtonFeedbackTests: XCTestCase {
                 glyph.isRound = true
                 return glyph
             }()),
+            // §15.3's pause on a live download's row.
+            ("RowGlyphView (download pause)", {
+                let item = DownloadItem(request: nil, pageURL: nil, filename: "big.bin", spaceID: nil)
+                item.willWrite(to: URL(filePath: "/tmp/big.bin"), progress: nil)
+                return DownloadsPanelRowView(item: item).trailingGlyph
+            }()),
             ("SettingsChoiceButton", SettingsChoiceButton(title: "Light")),
             // Settings ▸ Extensions: a card's Spaces menu, its pin and its "more".
             ("ExtensionCardButton", ExtensionCardButton(symbol: "pin", label: "Pin to the Bar")),
