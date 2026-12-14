@@ -52,6 +52,65 @@ final class Aria2RPCTests: XCTestCase {
         XCTAssertEqual(made.out, "q3.pdf")
     }
 
+    /// aria2 re-sends `header` after a redirect to another host, so the
+    /// chain is followed here and aria2 is given where it ends, with that
+    /// host's cookies and no others.
+    func testARedirectToAnotherHostSendsTheFinalURLWithOnlyItsCookies() async throws {
+        let (origin, target, rpc) = try await servers()
+        defer { [origin, target, rpc].forEach { $0.stop() } }
+        origin.redirects = ["/go": "http://localhost:\(target.port)/q3.pdf"]
+        let store = try await store(["127.0.0.1": "origin", "localhost": "target"])
+        let link = URL(string: "http://127.0.0.1:\(origin.port)/go")!
+
+        let job = try await Aria2RPC.prepare(link, store: store, userAgent: "Luna UA", page: nil).get()
+        _ = await Aria2RPC.send(job, secret: "s3cret", port: rpc.port)
+
+        let params = try XCTUnwrap(decoded(XCTUnwrap(rpc.posts.first))["params"] as? [Any])
+        XCTAssertEqual(params[1] as? [String], ["http://localhost:\(target.port)/q3.pdf"])
+        let headers = try XCTUnwrap((params[2] as? [String: Any])?["header"] as? [String])
+        XCTAssertFalse(headers.contains { $0.contains("origin=") }, "the first host's cookies went to aria2: \(headers)")
+        XCTAssertTrue(headers.contains("Cookie: target=1"), "the final host's cookies are missing: \(headers)")
+        XCTAssertEqual(origin.requests.first?["cookie"], "origin=1")
+        XCTAssertEqual(target.requests.first?["cookie"], "target=1")
+        XCTAssertEqual(target.requests.first?["user-agent"], "Luna UA")
+    }
+
+    func testAServerThatRefusesHEADIsAskedForOneByte() async throws {
+        let (origin, target, rpc) = try await servers()
+        defer { [origin, target, rpc].forEach { $0.stop() } }
+        origin.redirects = ["/go": "http://localhost:\(target.port)/q3.pdf"]
+        target.refusesHead = true
+        let link = URL(string: "http://127.0.0.1:\(origin.port)/go")!
+
+        let job = try await Aria2RPC.prepare(link, store: .nonPersistent(), userAgent: "Luna UA", page: nil).get()
+
+        XCTAssertEqual(job.url.absoluteString, "http://localhost:\(target.port)/q3.pdf")
+        XCTAssertEqual(target.requests.map { $0[":method"] }, ["HEAD", "GET"])
+        XCTAssertEqual(target.requests.last?["range"], "bytes=0-0")
+    }
+
+    func testARedirectOutOfHTTPIsRefused() async throws {
+        let (origin, target, rpc) = try await servers()
+        defer { [origin, target, rpc].forEach { $0.stop() } }
+        origin.redirects = ["/go": "magnet:?xt=urn:btih:0", "/file": "file:///etc/hosts", "/loop": "/loop"]
+
+        let away = await Aria2RPC.prepare(
+            URL(string: "http://127.0.0.1:\(origin.port)/go")!, store: .nonPersistent(), userAgent: "Luna UA", page: nil
+        )
+        let file = await Aria2RPC.prepare(
+            URL(string: "http://127.0.0.1:\(origin.port)/file")!, store: .nonPersistent(), userAgent: "Luna UA", page: nil
+        )
+        let loop = await Aria2RPC.prepare(
+            URL(string: "http://127.0.0.1:\(origin.port)/loop")!, store: .nonPersistent(), userAgent: "Luna UA", page: nil
+        )
+
+        XCTAssertEqual(away.failureValue, .notHTTP)
+        // URLSession fails this one itself, before handing back the 3xx.
+        XCTAssertNotNil(file.failureValue, "a redirect to a file was handed on")
+        XCTAssertNotNil(loop.failureValue, "a redirect loop was handed on")
+        XCTAssertEqual(origin.requests.count(where: { $0[":path"] == "/loop" }), Aria2RPC.maxRedirects + 1)
+    }
+
     func testANameIsSentOnlyWhenTheLinkEndsInAFile() {
         XCTAssertEqual(Aria2RPC.fileName(for: URL(string: "https://a.example/x/movie.mkv?sig=1")!), "movie.mkv")
         XCTAssertNil(Aria2RPC.fileName(for: URL(string: "https://a.example/download?id=4")!))
@@ -157,6 +216,26 @@ final class Aria2RPCTests: XCTestCase {
         )
     }
 
+    /// A link's host, the host it redirects to, and aria2.
+    private func servers() async throws -> (DownloadTestServer, DownloadTestServer, DownloadTestServer) {
+        let servers = try (DownloadTestServer(), DownloadTestServer(), DownloadTestServer())
+        try await servers.0.ready()
+        try await servers.1.ready()
+        try await servers.2.ready()
+        servers.1.files = ["/q3.pdf": Data("%PDF".utf8)]
+        return servers
+    }
+
+    /// One cookie per host, named for it.
+    private func store(_ cookies: [String: String]) async throws -> WKWebsiteDataStore {
+        let store = WKWebsiteDataStore.nonPersistent()
+        for (domain, name) in cookies {
+            let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: domain, .path: "/", .name: name, .value: "1"]))
+            await store.httpCookieStore.setCookie(cookie)
+        }
+        return store
+    }
+
     func testTheSecretRoundTripsThroughTheKeychain() {
         let service = "Luna tests \(UUID().uuidString)"
         defer { Aria2Secret.write("", service: service) }
@@ -195,6 +274,13 @@ final class Aria2RPCTests: XCTestCase {
         webView.offerSendLink(in: on)
         XCTAssertEqual(on.items.map(\.title)[1 ... 2], ["WKMenuItemIdentifierDownloadLinkedFile", "Send Link to Motrix"])
         XCTAssertTrue(on.items[2].target === webView)
+
+        // A private window's cookies and links stay out of another app's history.
+        let secret = WKWebViewConfiguration()
+        secret.websiteDataStore = .nonPersistent()
+        let privateMenu = menu()
+        LunaWebView(frame: .zero, configuration: secret).offerSendLink(in: privateMenu)
+        XCTAssertEqual(privateMenu.items.count, 3, "offered in a private window")
     }
 
     func testOffUntilTurnedOnAndMotrixByDefault() {

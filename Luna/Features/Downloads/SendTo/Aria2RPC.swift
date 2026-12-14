@@ -14,7 +14,8 @@
 //  Motrix 16800 (`engine-settings.ts`, where its secret is also seeded).
 //
 //  The cookies ride in `header`, which aria2 also sends after a redirect to
-//  another host. aria2 has no per-request cookie jar to hand them to instead.
+//  another host, and aria2 has no per-request cookie jar to hand them to
+//  instead. So `prepare` follows the redirects first and sends the end.
 //
 
 import Foundation
@@ -96,6 +97,64 @@ enum Aria2RPC {
         return Job(url: url, headers: headers, out: fileName(for: url))
     }
 
+    /// aria2's own limit, `Request::MAX_REDIRECT` in src/Request.h. It is a
+    /// constant there: no option lowers it for one download.
+    static let maxRedirects = 20
+
+    /// The job for where `link` ends up. Because aria2 carries `header` on
+    /// to whatever host a redirect names, the chain is walked here first,
+    /// with the requests WebKit would make, and aria2 is given its end and
+    /// that URL's cookies alone. A server that redirects aria2 again, where
+    /// it answered Luna directly, still receives the final host's cookies;
+    /// that host is the one the user's link led to.
+    @MainActor
+    static func prepare(_ link: URL, store: WKWebsiteDataStore, userAgent: String, page: URL?) async -> Result<Job, Failure> {
+        var url = link
+        for _ in 0 ... maxRedirects {
+            guard canSend(URLRequest(url: url)) else { return .failure(.notHTTP) }
+            let response: HTTPURLResponse
+            do {
+                response = try await probe(url, store: store, userAgent: userAgent, page: page)
+            } catch {
+                return .failure(.failed(error.localizedDescription))
+            }
+            guard (300 ..< 400).contains(response.statusCode),
+                  let location = response.value(forHTTPHeaderField: "Location"),
+                  let next = URL(string: location, relativeTo: url)?.absoluteURL
+            else { return await .success(job(for: url, store: store, userAgent: userAgent, page: page)) }
+            url = next
+        }
+        return .failure(.failed(String(localized: "Too many redirects")))
+    }
+
+    /// The response's head for `url`: a HEAD, or a GET of its first byte
+    /// where the server refuses HEAD. Redirects come back as they are, to be
+    /// followed by `prepare` with each hop's own cookies.
+    @MainActor
+    private static func probe(_ url: URL, store: WKWebsiteDataStore, userAgent: String, page: URL?) async throws -> HTTPURLResponse {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer = DownloadManager.referer(from: page, to: url) { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        for (name, value) in HTTPCookie.requestHeaderFields(with: await store.cookies(for: url)) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        let head = try await self.head(of: request)
+        guard head.statusCode >= 400 else { return head }
+        request.httpMethod = "GET"
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        return try await self.head(of: request)
+    }
+
+    /// Stops at the headers: a server that ignores `Range` would otherwise
+    /// send the whole file.
+    private static func head(of request: URLRequest) async throws -> HTTPURLResponse {
+        let (bytes, response) = try await probeSession.bytes(for: request)
+        bytes.task.cancel()
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return http
+    }
+
     /// The link's last path component when it reads as a file name. Without
     /// one aria2 names the file itself, from Content-Disposition, which beats
     /// naming it `download` or `view`.
@@ -121,6 +180,7 @@ enum Aria2RPC {
     enum Failure: Error, Equatable {
         case noSecret
         case badPort
+        case notHTTP
         /// Nothing listening: the app is not running, or not on this port.
         case notRunning
         case refusedSecret
@@ -166,6 +226,17 @@ enum Aria2RPC {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        return URLSession(configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
+    }()
+
+    /// The system proxy, as the page's own requests use; the cookies set by
+    /// hand for each hop and none kept from the answers.
+    private static let probeSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil

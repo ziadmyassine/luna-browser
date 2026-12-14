@@ -40,6 +40,10 @@ final class DownloadTestServer {
     /// Status and body a POST is answered with; a 3xx gets `Location: rpcRedirect`.
     var rpcReply = (status: 200, body: #"{"jsonrpc":"2.0","id":"1","result":"2089b05ecca3d829"}"#)
     var rpcRedirect: String?
+    /// A GET or HEAD of one of these paths is a 302 to the value.
+    var redirects: [String: String] = [:]
+    /// Answers HEAD with a 405, as servers that only take GET do.
+    var refusesHead = false
     /// Bodies of every POST received.
     private(set) var posts: [Data] = []
     /// Header blocks of every request received, in order, names lower-cased,
@@ -125,6 +129,10 @@ final class DownloadTestServer {
 
     private func respond(to headers: [String: String], on connection: NWConnection) {
         requests.append(headers)
+        if let location = redirects[headers[":path"] ?? ""] {
+            return answer("302 Found", extra: "Location: \(location)\r\n", on: connection)
+        }
+        if refusesHead, headers[":method"] == "HEAD" { return answer("405 Method Not Allowed", on: connection) }
         if !files.isEmpty { return serveFile(headers, on: connection) }
         let range = ignoresRange ? nil : headers["range"].flatMap { Self.range($0, size: size) }
         let body = range ?? 0 ..< size
@@ -140,17 +148,19 @@ final class DownloadTestServer {
     }
 
     private func serveFile(_ headers: [String: String], on connection: NWConnection) {
-        guard let body = files[headers[":path"] ?? ""] else {
-            let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            connection.send(content: Data(head.utf8), isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
-            return
-        }
+        guard let body = files[headers[":path"] ?? ""] else { return answer("404 Not Found", on: connection) }
         let range = headers["range"].flatMap { Self.range($0, size: body.count) }
         var head = range == nil ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 206 Partial Content\r\n"
         if let range { head += "Content-Range: bytes \(range.lowerBound)-\(range.upperBound - 1)/\(body.count)\r\n" }
         let slice = range.map { body.subdata(in: $0) } ?? body
         head += "Content-Length: \(slice.count)\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + slice, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    /// A bodiless answer.
+    private func answer(_ status: String, extra: String = "", on connection: NWConnection) {
+        let head = "HTTP/1.1 \(status)\r\n\(extra)Content-Length: 0\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8), isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
     }
 
     /// `bytes=a-` or `bytes=a-b`, as the bytes it names. `bytes=0-` asks for

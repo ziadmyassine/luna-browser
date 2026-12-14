@@ -80,9 +80,10 @@ final class LunaWebView: WKWebView {
 
     /// Below Download Linked File, while Settings › Downloads has a download
     /// manager turned on. Offered before the page has said which link it is;
-    /// `SendLink` refuses a link another app cannot fetch.
+    /// `SendLink` refuses a link another app cannot fetch. Not in a private
+    /// window: the other app keeps the link and its cookies in its history.
     func offerSendLink(in menu: NSMenu) {
-        guard Aria2RPC.isEnabled,
+        guard Aria2RPC.isEnabled, configuration.websiteDataStore.isPersistent,
               let download = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierDownloadLinkedFile" })
         else { return }
         let item = NSMenuItem(title: SendLink.menuTitle, action: #selector(sendLink(_:)), keyEquivalent: "")

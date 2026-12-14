@@ -137,8 +137,16 @@ another Space sends the wrong Space's cookies. Fixed in step 1.
   replaces aria2's built-in one of the same name, `src/HttpRequest.cc`).
   Ports: aria2 6800 (manual), Motrix 16800 (`engine-settings.ts`; Motrix
   seeds a random secret at first launch, shown in Settings › Advanced).
-  Known gap: aria2 sends `header` after a redirect to another host too, so
-  a link that redirects off-site carries the Space's cookies there.
+  Redirects (fixed 2026-12-14): aria2 sends `header` after a redirect to
+  another host too, so Luna walks the chain first (HEAD, or a one-byte GET
+  where HEAD is refused, each hop with its own cookies, UA and Referer) and
+  hands aria2 the final URL with only that URL's cookies; a chain that ends
+  outside http(s) or runs past 20 hops is refused. aria2 has no per-download
+  option to stop following redirects: the limit is the constant
+  `Request::MAX_REDIRECT = 20` (src/Request.h), with no `max-redirect` in
+  src/prefs.cc or the manual. Still open: a server that answers Luna directly
+  but redirects aria2 elsewhere gets the final host's cookies forwarded. Not
+  offered in private windows.
 
 ## Order
 
