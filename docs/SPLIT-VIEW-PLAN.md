@@ -141,3 +141,29 @@ Phases 1–5 close #65, #66, #67 and #68 (about 4 days). Phase 6 closes #64 and 
 - Spaces: switch away and back, and the split is intact.
 - Buttons: every pane-bar control and the divider handle are in `ButtonFeedbackTests`.
 - Pane bars: each bar shows its own tab's URL and back/forward state, and stays correct when the other pane navigates.
+
+## 7. Parallel build (2026-12-15)
+
+Phases 2–6 are not independent: phases 3–6 all hang off the session state and the
+content view that phase 2 builds. So three tracks run at once, each owning its own files,
+and are joined afterwards.
+
+| Track | Owns (new files unless noted) | Must not touch |
+|---|---|---|
+| Core (phase 2) | `Luna/UI/Browser/BrowserSession+Splits.swift`, `Luna/UI/Split/SplitContentView.swift`, `BrowserKit/.../Model/SplitLayout.swift` (pane frames for 2–4 panes, both axes, min widths, divider drag), `BrowserWindow.render()` (edit), `TabMenu.swift` (edit, "Split with Current Tab") | `Luna/UI/Split/PaneBar*`, `Luna/UI/Sidebar/SidebarSplitRow*`, `Tests/Design/ButtonFeedbackTests.swift` |
+| Pane bar (phase 3, view only) | `Luna/UI/Split/PaneBar*.swift`, its tests, `ButtonFeedbackTests.swift` (edit) | Session, window, sidebar code |
+| Sidebar row (phase 4, views only) | `Luna/UI/Sidebar/SidebarSplitRow*.swift`, `Luna/UI/Split/SplitDropZone.swift`, their tests | `TabListController*`, session, window code |
+
+Contracts the tracks agree on:
+- `PaneBarModel` is a value: `url: URL?`, `title: String`, `canGoBack`, `canGoForward`,
+  `isLoading: Bool`, `progress: Double`, `isFocused: Bool`. `PaneBar` reports through
+  closures: `onBack`, `onForward`, `onReload`, `onStop`, `onCommit(String)`, `onSwap`,
+  `onClose`, `onFocusRequest`. It owns no tab and reads no session.
+- `SidebarSplitRow` draws `[SidebarRowContent]` (one per pane) plus `focusedIndex`, and
+  reports `onSelectPane(Int)`. It reuses `SidebarRowView`'s metrics, not new ones.
+- `SplitDropZone.zone(for: CGPoint, in: CGRect) -> Edge?` (thirds; nil in the middle)
+  plus the hover delay before a placeholder shows.
+
+After the three land: join them here, wire the pane bar and the row in, then phase 5
+(restore, Spaces, windows, Luna Control, docs) and phase 6 (4 panes, grid, #180 handle,
+linked panes).
