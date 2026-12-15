@@ -227,9 +227,4 @@ final class LinkHarvestTests: XCTestCase {
         managers.append(manager)
         return (server, manager, session)
     }
-
-    private func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-    }
 }

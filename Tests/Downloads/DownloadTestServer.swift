@@ -14,13 +14,33 @@
 
 import Foundation
 import Network
+import XCTest
 
 @MainActor
 final class DownloadTestServer {
 
     /// Byte `i` of the file is `i % 251`, so any slice can be checked without
     /// keeping a copy.
-    static func byte(at offset: Int) -> UInt8 { UInt8(offset % 251) }
+    nonisolated static func byte(at offset: Int) -> UInt8 { UInt8(offset % 251) }
+
+    /// Bytes `range` of the file, copied out of one buffer. Built a byte at a
+    /// time, a Debug build spent the main thread making chunks: 20 MB "paced
+    /// at 5 MB/s" took 8 to 10 s on a developer Mac, longer on CI, and the
+    /// queue tests' timing moved with the machine's load.
+    nonisolated static func bytes(_ range: Range<Int>) -> Data {
+        var data = Data(capacity: range.count)
+        var offset = range.lowerBound
+        while offset < range.upperBound {
+            let start = offset % 251
+            let count = min(pattern.count - start, range.upperBound - offset)
+            data.append(pattern[start ..< start + count])
+            offset += count
+        }
+        return data
+    }
+
+    private nonisolated static let chunkSize = 128 * 1024
+    private nonisolated static let pattern = Data((0 ..< chunkSize + 251).map(byte(at:)))
 
     let size: Int
     let etag: String?
@@ -50,6 +70,7 @@ final class DownloadTestServer {
     /// with the request's path under `:path`.
     private(set) var requests: [[String: String]] = []
     private let listener: NWListener
+    private var connections: [NWConnection] = []
 
     init(size: Int = 20 * 1024 * 1024, etag: String? = "\"v1\"") throws {
         self.size = size
@@ -73,11 +94,18 @@ final class DownloadTestServer {
 
     var url: URL { URL(string: "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/big.bin")! }
 
-    func stop() { listener.cancel() }
+    /// Closes what is still open too: cancelling the listener alone left a
+    /// paced body streaming into the next test from the main thread.
+    func stop() {
+        listener.cancel()
+        connections.forEach { $0.cancel() }
+        connections = []
+    }
 
     func clearRequests() { requests = [] }
 
     private func accept(_ connection: NWConnection) {
+        connections.append(connection)
         connection.start(queue: .main)
         receive(Data(), on: connection)
     }
@@ -184,8 +212,8 @@ final class DownloadTestServer {
             connection.cancel()
             return
         }
-        let end = min(offset + 128 * 1024, limit)
-        let chunk = Data((offset ..< end).map(Self.byte(at:)))
+        let end = min(offset + Self.chunkSize, limit)
+        let chunk = Self.bytes(offset ..< end)
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             MainActor.assumeIsolated {
                 guard error == nil, let self else {
@@ -201,5 +229,30 @@ final class DownloadTestServer {
                 }
             }
         })
+    }
+}
+
+struct WaitTimedOut: Error {}
+
+extension XCTestCase {
+    /// Polls until `condition` holds, failing at the caller's line after
+    /// `seconds`. A wait that ran out quietly let the next assertion report a
+    /// state the test had never reached, which is how a slow runner's failure
+    /// read as the queue misbehaving.
+    @MainActor
+    func until(
+        seconds: Double = 10,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ condition: () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition() {
+            guard Date() < deadline else {
+                XCTFail("waited \(seconds) s and the condition never held", file: file, line: line)
+                throw WaitTimedOut()
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 }

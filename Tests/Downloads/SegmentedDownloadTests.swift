@@ -114,7 +114,7 @@ final class SegmentedDownloadTests: XCTestCase {
         let destination = directory.appending(path: "big.bin")
         let partial = DownloadDestination.partial(for: destination)
         let onDisk = 3 * 1024 * 1024 + 17
-        try Data((0 ..< onDisk).map(DownloadTestServer.byte(at:))).write(to: partial)
+        try DownloadTestServer.bytes(0 ..< onDisk).write(to: partial)
         let record = DownloadRecord(
             id: UUID(),
             spaceID: session.activeSpaceID,
@@ -229,19 +229,13 @@ final class SegmentedDownloadTests: XCTestCase {
     private func assertWhole(_ item: DownloadItem, size: Int, file: StaticString = #filePath, line: UInt = #line) throws {
         let bytes = try Data(contentsOf: XCTUnwrap(item.destination))
         XCTAssertEqual(bytes.count, size, file: file, line: line)
-        let firstWrong = bytes.enumerated().first { $0.element != DownloadTestServer.byte(at: $0.offset) }
-        XCTAssertNil(firstWrong?.offset, "wrong byte", file: file, line: line)
+        XCTAssertTrue(bytes == DownloadTestServer.bytes(0 ..< size), "wrong bytes", file: file, line: line)
     }
 
     /// Anything in the folder besides finished files and the test's store.
     private func leftovers() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         return names.filter { $0.contains("lunadownload") }.sorted()
-    }
-
-    private func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// A redirect keeps the Space's cookies only to the same host over the

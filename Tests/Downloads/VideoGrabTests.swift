@@ -301,9 +301,4 @@ final class VideoGrabTests: XCTestCase {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         return names.filter { $0.contains("lunadownload") || $0.hasPrefix(".") }.sorted()
     }
-
-    private func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-    }
 }

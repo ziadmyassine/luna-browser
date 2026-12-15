@@ -146,7 +146,7 @@ final class DownloadPersistenceTests: XCTestCase {
         XCTAssertEqual(destination.lastPathComponent, "big.bin")
         let bytes = try Data(contentsOf: destination)
         XCTAssertEqual(bytes.count, server.size)
-        XCTAssertTrue(bytes.enumerated().allSatisfy { $0.element == DownloadTestServer.byte(at: $0.offset) })
+        XCTAssertTrue(bytes == DownloadTestServer.bytes(0 ..< server.size), "wrong bytes")
         XCTAssertFalse(FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)))
         let left = try await store.downloads()
         XCTAssertTrue(left.isEmpty, "a finished download stayed in the database")
@@ -195,10 +195,5 @@ final class DownloadPersistenceTests: XCTestCase {
     private func fileSize(_ url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
         return (attributes[.size] as? NSNumber)?.intValue ?? 0
-    }
-
-    private func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
 }

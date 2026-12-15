@@ -146,7 +146,7 @@ final class DownloadQueueTests: XCTestCase {
         XCTAssertEqual(resumed["range"], "bytes=\(onDisk)-", "Resume did not continue from the bytes on disk")
         let bytes = try Data(contentsOf: XCTUnwrap(item.destination))
         XCTAssertEqual(bytes.count, server.size)
-        XCTAssertTrue(bytes.enumerated().allSatisfy { $0.element == DownloadTestServer.byte(at: $0.offset) })
+        XCTAssertTrue(bytes == DownloadTestServer.bytes(0 ..< server.size), "wrong bytes")
     }
 
     // MARK: - Helpers
@@ -169,10 +169,5 @@ final class DownloadQueueTests: XCTestCase {
     private func fileSize(_ url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
         return (attributes[.size] as? NSNumber)?.intValue ?? 0
-    }
-
-    private func until(seconds: Double = 10, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
     }
 }
