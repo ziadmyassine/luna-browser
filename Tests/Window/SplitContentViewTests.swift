@@ -49,7 +49,9 @@ final class SplitContentViewTests: XCTestCase {
         let pages = try [left, right].map { try XCTUnwrap(session.controller(for: $0)?.webView) }
         for (pane, page) in zip(split.panes, pages) {
             XCTAssertTrue(page.isDescendant(of: pane), "a pane is not showing its own page")
-            XCTAssertEqual(page.frame.size, pane.bounds.size)
+            // Each pane's own bar stands over its page (§10, "Pane bars").
+            XCTAssertEqual(page.frame.size, NSSize(width: pane.bounds.width, height: pane.bounds.height - PaneBar.height))
+            XCTAssertNotNil(pane.barSlot.subviews.first as? PaneBar, "a pane has no bar")
         }
         XCTAssertEqual(split.panes[0].frame.maxX + Tokens.Metric.hairline, split.panes[1].frame.minX)
         XCTAssertEqual(split.panes[0].frame.width, split.panes[1].frame.width, accuracy: 1)
