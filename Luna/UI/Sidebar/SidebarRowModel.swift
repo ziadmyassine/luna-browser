@@ -103,6 +103,10 @@ struct SidebarList: Equatable, Sendable {
     ///   cannot be dropped among its own tabs; a tab's id takes its row out, so
     ///   several marked tabs travel as one. Indices then count the list without
     ///   them, which is the list they land in.
+    /// - Parameter splits: §10's splits, each as its tabs in pane order. A
+    ///   split is one row (§10.3), standing where the first of its tabs to
+    ///   appear in the list stands; its other panes get no row. Their slots
+    ///   still count, so every index a drop means is still the session's.
     init(
         saved: [SidebarSlot] = [],
         today: [SidebarSlot] = [],
@@ -110,7 +114,8 @@ struct SidebarList: Equatable, Sendable {
         revealingSaved: Bool = false,
         pinning: Bool = true,
         peeking: Set<UUID> = [],
-        carrying: Set<UUID> = []
+        carrying: Set<UUID> = [],
+        splits: [[UUID]] = []
     ) {
         // A carried folder shows none of its tabs, not even the one it keeps
         // out while folded.
@@ -122,6 +127,7 @@ struct SidebarList: Equatable, Sendable {
 
         var build = Build()
         build.peeking = peeking
+        build.prepare(splits: splits, among: saved + today)
         build.emit(saved, kind: .pinned)
         let todayHead = SidebarDestination(kind: .today, groupID: nil, index: 0)
         let savedEnd = SidebarDestination(kind: .pinned, groupID: nil, index: saved.count)
@@ -160,11 +166,18 @@ struct SidebarList: Equatable, Sendable {
         listed = build.listed
         groupsByID = build.groupsByID
         memberDepth = build.memberDepth
+        anchorOfPane = build.anchorOfPane
+        panesByAnchor = build.panesByAnchor
         end = SidebarDestination(kind: .today, groupID: nil, index: today.count)
     }
 
     /// Where a drop past the last row lands — the foot of today's tabs.
     private let end: SidebarDestination
+    /// A split's panes that have no row of their own, each to the tab whose
+    /// row stands for the split.
+    private let anchorOfPane: [UUID: UUID]
+    /// Each split row's tabs, in pane order, by the tab the row is keyed on.
+    private let panesByAnchor: [UUID: [Tab]]
 
     private static func tabs(ofFoldersIn ids: Set<UUID>, in slots: [SidebarSlot]) -> [UUID] {
         slots.flatMap { slot -> [UUID] in
@@ -221,7 +234,14 @@ struct SidebarList: Equatable, Sendable {
     /// The group a tab row stands inside, or nil for a loose one.
     func group(ofTab id: UUID) -> TabGroup? { memberDepth[id].flatMap { groupsByID[$0] } }
 
-    func row(of id: UUID) -> Int? { rows.firstIndex(of: .tab(id)) }
+    /// The row showing tab `id` — for a pane of a split, the split's row.
+    func row(of id: UUID) -> Int? { rows.firstIndex(of: .tab(anchorOfPane[id] ?? id)) }
+
+    /// A split row's tabs in pane order, or nil for any other row.
+    func panes(at row: Int) -> [Tab]? {
+        guard case let .tab(id)? = self[row] else { return nil }
+        return panesByAnchor[id]
+    }
 
     func row(ofGroup id: UUID) -> Int? { rows.firstIndex(of: .group(id)) }
 
@@ -309,6 +329,41 @@ private struct Build {
     var listed: [Tab] = []
     var groupsByID: [UUID: TabGroup] = [:]
     var memberDepth: [UUID: UUID] = [:]
+    /// Each split tab's panes in pane order, and which of them has been given
+    /// the split's row so far.
+    private var splitOf: [UUID: [Tab]] = [:]
+    var anchorOfPane: [UUID: UUID] = [:]
+    var panesByAnchor: [UUID: [Tab]] = [:]
+
+    /// Reads every tab the slots hold, folded or not, so a split whose other
+    /// pane is in a shut folder is still drawn whole.
+    mutating func prepare(splits: [[UUID]], among slots: [SidebarSlot]) {
+        guard !splits.isEmpty else { return }
+        var tabs: [UUID: Tab] = [:]
+        for slot in slots {
+            switch slot {
+            case let .tab(tab): tabs[tab.id] = tab
+            case let .group(_, members): for tab in members { tabs[tab.id] = tab }
+            }
+        }
+        for ids in splits {
+            let panes = ids.compactMap { tabs[$0] }
+            guard panes.count >= 2 else { continue }
+            for pane in panes { splitOf[pane.id] = panes }
+        }
+    }
+
+    /// Whether `tab` gets a row: false for a split's pane once another of its
+    /// panes has one.
+    private mutating func takesRow(_ tab: Tab) -> Bool {
+        guard let panes = splitOf[tab.id] else { return true }
+        if let anchor = panes.first(where: { panesByAnchor[$0.id] != nil }) {
+            anchorOfPane[tab.id] = anchor.id
+            return false
+        }
+        panesByAnchor[tab.id] = panes
+        return true
+    }
 
     /// - Parameter gap: the one row both halves open their gap at, for a row
     ///   that is part of a block. Ordinary rows take the gap above and below
@@ -333,6 +388,7 @@ private struct Build {
             let after = SidebarDestination(kind: kind, groupID: nil, index: position + 1)
             switch slot {
             case let .tab(tab):
+                guard takesRow(tab) else { continue }
                 listed.append(tab)
                 add(.tab(tab.id), above: outside, below: after)
             case let .group(group, tabs):
@@ -368,7 +424,7 @@ private struct Build {
     }
 
     private mutating func emit(_ tabs: [(offset: Int, element: Tab)], ofGroup id: UUID, kind: TabKind) {
-        for (index, member) in tabs {
+        for (index, member) in tabs where takesRow(member) {
             listed.append(member)
             memberDepth[member.id] = id
             add(

@@ -3,11 +3,11 @@
 //  Luna
 //
 //  What each row draws: the one place a `Tab` or a `TabGroup` becomes a
-//  `SidebarRowContent`.
+//  `SidebarRowContent`, and the two passes that hand it to the row views on
+//  screen.
 //
-//  Split out of `TabListController.swift` for that file's length limit, and it
-//  is a clean seam — nothing here touches the table, the pills or the gesture.
-//  Everything it decides is a fact about the row rather than about the list:
+//  Split out of `TabListController.swift` for that file's length limit.
+//  Everything `content(for:)` decides is a fact about the row rather than about the list:
 //  which title outranks which, whether the trailing slot is the close chip or
 //  the speaker, and §3.4b's two — how far a row steps in, and whether
 //  it is dimmed.
@@ -20,6 +20,48 @@ extension TabListController {
 
     /// `ControlService.refreshBadges`'s symbol for a folder waiting on the user.
     static let needsYouBadge = "hand.raised.fill"
+
+    /// One tab's live state changed — title, loading, audio (§4.3). Only that
+    /// row is touched, so a busy page does not redraw the list.
+    func update(_ id: UUID, state: TabState) {
+        liveStates[id] = state
+        guard let row = list.row(of: id), let view = table.view(atColumn: 0, row: row, makeIfNecessary: false) else {
+            return
+        }
+        if let split = view as? SidebarSplitRow, let model = splitModel(forRow: row) {
+            split.configure(model)
+        } else {
+            (view as? SidebarRowView)?.configure(content(for: row))
+        }
+    }
+
+    func refreshVisibleRows(movingPills animated: Bool = true) {
+        let visible = table.rows(in: table.visibleRect)
+        // A tab that joined or left a split keeps its row, so the diff leaves
+        // that row's view alone; it is the other kind of view now.
+        var changedKind = IndexSet()
+        for row in visible.lowerBound ..< visible.upperBound {
+            guard let view = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
+            if let split = view as? SidebarSplitRow {
+                guard let model = splitModel(forRow: row) else {
+                    changedKind.insert(row)
+                    continue
+                }
+                split.configure(model)
+                split.isSelected = row == table.selectedRow
+            } else if let view = view as? SidebarRowView {
+                guard list.panes(at: row) == nil else {
+                    changedKind.insert(row)
+                    continue
+                }
+                view.configure(content(for: row))
+                view.isSelected = row == table.selectedRow
+                view.isHovered = row == hoveredRow
+            }
+        }
+        if !changedKind.isEmpty { table.reloadData(forRowIndexes: changedKind, columnIndexes: [0]) }
+        movePills(animated: animated)
+    }
 
     func content(for row: Int) -> SidebarRowContent {
         switch list[row] {
@@ -81,7 +123,7 @@ extension TabListController {
         return content
     }
 
-    private func tabContent(_ tab: Tab) -> SidebarRowContent {
+    func tabContent(_ tab: Tab) -> SidebarRowContent {
         let state = liveStates[tab.id]
         // §3.4a: a name the user typed outranks both the live title and the stored one.
         // The live title is the page's most current answer to a question the user has

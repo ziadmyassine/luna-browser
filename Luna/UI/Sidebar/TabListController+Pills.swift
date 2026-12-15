@@ -37,10 +37,16 @@ extension TabListController {
         // No folder header takes the hover pill, open or folded: §3.4b's plate
         // is its whole answer to the pointer, and a header lit on top of it
         // was two.
-        let hovered = hoveredRow.flatMap {
-            list.isSelectable($0) && $0 != selected && list.group(at: $0) == nil ? $0 : nil
+        // §10.3: on a split's row the pill stands on one pane, and the
+        // selected row's other pane takes it too.
+        if let box = splitHoverBox() {
+            place(hoverPill, in: box, spec: animated ? Tokens.Motion.rowHover : nil)
+        } else {
+            let hovered = hoveredRow.flatMap {
+                list.isSelectable($0) && $0 != selected && list.group(at: $0) == nil ? $0 : nil
+            }
+            place(hoverPill, at: hovered, spec: animated ? Tokens.Motion.rowHover : nil, clock: pillClock)
         }
-        place(hoverPill, at: hovered, spec: animated ? Tokens.Motion.rowHover : nil, clock: pillClock)
         placePlate(groupPlate, in: groupPlateBox(), animated: animated)
         placeControlPlates(animated: animated)
         placeTabGlows(animated: animated)
