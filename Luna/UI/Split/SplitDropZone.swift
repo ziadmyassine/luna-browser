@@ -8,6 +8,7 @@
 //  the zones are asserted in `Tests/Split/` rather than found by dragging.
 //
 
+import BrowserKit
 import CoreGraphics
 import Foundation
 
@@ -19,6 +20,26 @@ enum SplitDropZone {
 
         /// Left and right put the panes side by side, top and bottom stack them.
         var isHorizontal: Bool { self == .left || self == .right }
+
+        var axis: Split.Axis { isHorizontal ? .horizontal : .vertical }
+
+        /// Whether the dropped tab's pane comes first in reading order.
+        var isFirst: Bool { self == .left || self == .top }
+    }
+
+    /// Where the placeholder stands for `edge`: the half of the page the
+    /// dropped tab's pane will take.
+    static func paneBox(for edge: Edge, in rect: CGRect, isFlipped: Bool = false) -> CGRect {
+        let (width, height) = (rect.width / 2, rect.height / 2)
+        // Unflipped, the top half is the one further from the origin.
+        let topY = isFlipped ? rect.minY : rect.minY + height
+        let bottomY = isFlipped ? rect.minY + height : rect.minY
+        switch edge {
+        case .left: return CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)
+        case .right: return CGRect(x: rect.minX + width, y: rect.minY, width: width, height: rect.height)
+        case .top: return CGRect(x: rect.minX, y: topY, width: rect.width, height: height)
+        case .bottom: return CGRect(x: rect.minX, y: bottomY, width: rect.width, height: height)
+        }
     }
 
     /// How long the pointer rests in one zone before its placeholder shows.

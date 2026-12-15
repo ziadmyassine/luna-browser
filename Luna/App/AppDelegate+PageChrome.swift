@@ -55,6 +55,8 @@ extension AppDelegate {
         let previous = window.session.urlField(inWindow: window.id)
         window.session.setURLField({ [weak window] in
             guard let window else { return previous?() ?? () }
+            // §10: in a split, the focused pane's own bar.
+            if window.showsSplit, window.paneBars.beginEditing() { return }
             if let page = window.pageChrome, page.isOnScreen { return page.beginEditing() }
             if let sidebar = window.sidebar, sidebar.showsURLPill { return sidebar.beginEditingURL() }
             // §4's bar has no address of its own; the Command Bar edits it.
@@ -85,6 +87,11 @@ extension AppDelegate {
             // describes the page the window is showing, and a second tab
             // loading behind it would wipe it.
             guard tick == nil || tick == active else { return }
+            // §10: each pane's bar carries its own load, so the window's edge
+            // would be a second line for the focused one.
+            guard window.session.split(containing: active) == nil else {
+                return controller.setLoadProgress(nil, for: nil)
+            }
             // A cold tab has no state to read, and that is the honest answer:
             // nothing is loading in a tab that has no web view.
             controller.setLoadProgress(window.session.controller(for: active)?.state, for: active)

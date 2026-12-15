@@ -209,9 +209,7 @@ final class SplitPaneView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// ponytail: the bar's height is `PaneBar.height` once that view lands; the page
-    /// bar's band is the height the pane bar track has settled on.
-    private var barHeight: CGFloat { barSlot.subviews.isEmpty ? 0 : Tokens.Metric.pageBar }
+    private var barHeight: CGFloat { barSlot.subviews.isEmpty ? 0 : PaneBar.height }
 
     func setPage(_ view: NSView?) {
         if page !== view, page?.superview === pageHolder { page?.removeFromSuperview() }

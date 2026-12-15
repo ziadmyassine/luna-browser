@@ -80,4 +80,23 @@ final class SplitDropZoneTests: XCTestCase {
         XCTAssertEqual(SplitDropZone.hoverDelay, Tokens.Motion.hoverPeekDelay)
         XCTAssertLessThanOrEqual(SplitDropZone.hoverDelay, 0.35)
     }
+
+    /// The dropped tab takes the side it was dropped on: first for left and
+    /// top, side by side for left and right.
+    func testAnEdgeSaysWhereTheDroppedTabsPaneGoes() {
+        XCTAssertEqual(SplitDropZone.Edge.left.axis, .horizontal)
+        XCTAssertEqual(SplitDropZone.Edge.bottom.axis, .vertical)
+        XCTAssertTrue(SplitDropZone.Edge.left.isFirst)
+        XCTAssertTrue(SplitDropZone.Edge.top.isFirst)
+        XCTAssertFalse(SplitDropZone.Edge.right.isFirst)
+        XCTAssertFalse(SplitDropZone.Edge.bottom.isFirst)
+    }
+
+    func testThePlaceholderCoversTheHalfThePaneWillTake() {
+        XCTAssertEqual(SplitDropZone.paneBox(for: .left, in: page), CGRect(x: 100, y: 50, width: 450, height: 600))
+        XCTAssertEqual(SplitDropZone.paneBox(for: .right, in: page), CGRect(x: 550, y: 50, width: 450, height: 600))
+        XCTAssertEqual(SplitDropZone.paneBox(for: .top, in: page), CGRect(x: 100, y: 350, width: 900, height: 300))
+        XCTAssertEqual(SplitDropZone.paneBox(for: .top, in: page, isFlipped: true), CGRect(x: 100, y: 50, width: 900, height: 300))
+        XCTAssertEqual(SplitDropZone.paneBox(for: .bottom, in: page), CGRect(x: 100, y: 50, width: 900, height: 300))
+    }
 }

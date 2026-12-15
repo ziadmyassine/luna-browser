@@ -59,6 +59,13 @@ final class BrowserWindow {
     private(set) var dropLanding: SidebarDestination?
     /// §10's panes, made the first time this window shows a split and kept for the next.
     private var splitContent: SplitContentView?
+    /// A bar over each of them (§10, "Pane bars").
+    private(set) lazy var paneBars = PaneBarsController(session: session, windowID: id)
+    /// Whether the page is a split, which takes the window's own address off
+    /// screen: each pane's bar already says it.
+    private(set) var showsSplit = false
+    /// §10.2's placeholder for a tab torn off over this window's page.
+    private lazy var splitDropHover = SplitDropHover(host: controller.card)
 
     /// - Parameter controller: made by the caller, because the launch puts a
     ///   window on screen before there is a session to put in it — §19.1's
@@ -82,6 +89,12 @@ final class BrowserWindow {
     /// which is the front one.
     func render() {
         controller.setContent(pageContent())
+        let split = activeTabID.flatMap { session.split(containing: $0) }
+        paneBars.show(split, in: split == nil ? nil : splitContent, focused: activeTabID)
+        if (split != nil) != showsSplit {
+            showsSplit = split != nil
+            applySearchBarPlacement(animated: true)
+        }
         nameTheWindow()
     }
 
@@ -171,11 +184,15 @@ final class BrowserWindow {
     /// way round. Both ends are told by one reader: `Settings.searchBarIsOnPage`
     /// resolves the placement against the layout, so the sidebar cannot end up
     /// having dropped its pill in a layout with no page bar to put it in.
+    ///
+    /// A split takes the address off screen in both places, and while it is up
+    /// §3.2b's bar is down and the column keeps §3.1's buttons: what is left of
+    /// the page bar without its address is a band over the panes' own bars.
     func applySearchBarPlacement(animated: Bool) {
-        let onPage = Settings.searchBarIsOnPage
+        let onPage = Settings.searchBarIsOnPage && !showsSplit
         // §4's bar reads left to right, so a tab opening now goes at the end.
         session.opensTabsAtEnd = Settings.chromeLayout == .topBar
-        sidebar?.setSearchBarOnPage(onPage)
+        sidebar?.setSearchBarOnPage(onPage, showsPill: !showsSplit)
         pageChrome?.setActive(onPage, animated: animated)
         // §3.2c's third listener: the window only wears the load line when
         // neither of the two above is showing an address.
@@ -207,6 +224,32 @@ final class BrowserWindow {
             return
         }
         dropLanding = dropMarker?.markDrop(at: overChrome ? point : nil)
+    }
+
+    // MARK: - §10.2's drop on the page
+
+    /// The edge of the page a tab torn off over `point` (on screen) would be
+    /// split onto, or nil where it would not make a split: off this window's
+    /// page, in its middle third, onto a page that is already a split, or a tab
+    /// that cannot go beside the one showing (`canSplit`).
+    func splitDropEdge(for tabID: UUID, atScreen point: NSPoint) -> SplitDropZone.Edge? {
+        guard let window = controller.window, TabTearOff.windowNumber(at: point) == window.windowNumber,
+              let active = activeTabID, session.split(containing: active) == nil,
+              session.canSplit(tabID, withCurrent: active) else { return nil }
+        let card = controller.card
+        let local = card.convert(window.convertPoint(fromScreen: point), from: nil)
+        return SplitDropZone.zone(for: local, in: card.bounds, isFlipped: card.isFlipped)
+    }
+
+    /// The torn-off tab moved to `point`, or the drag ended (nil).
+    func hoverSplitDrop(_ tabID: UUID, atScreen point: NSPoint?) {
+        splitDropHover.update(point.flatMap { splitDropEdge(for: tabID, atScreen: $0) })
+    }
+
+    /// Makes the split a drop at `point` asks for. False where it asks for none.
+    func dropSplit(_ tabID: UUID, atScreen point: NSPoint) -> Bool {
+        guard let edge = splitDropEdge(for: tabID, atScreen: point), let active = activeTabID else { return false }
+        return session.makeSplit(with: tabID, beside: active, axis: edge.axis, first: edge.isFirst) != nil
     }
 
     // MARK: - Going away

@@ -62,6 +62,83 @@ extension BrowserSession {
         return split
     }
 
+    /// The same, with `tabID` on one named side of `other`: before it (left, or above)
+    /// or after it, and the panes side by side or stacked. For a tab dropped on an
+    /// edge of the page (`SplitDropZone`).
+    @discardableResult
+    func makeSplit(with tabID: UUID, beside other: UUID, axis: Split.Axis, first: Bool) -> Split? {
+        guard let made = makeSplit(with: tabID, beside: other) else { return nil }
+        var placed = made
+        placed.axis = axis
+        if first {
+            placed.tabIDs.reverse()
+            placed.fractions.reverse()
+        }
+        guard placed != made else { return made }
+        replace(made, with: placed)
+        notifyChange()
+        return placed
+    }
+
+    /// ⌥-click on a row: `tabID` beside the tab `window` is showing, when the two
+    /// may go together (`canSplit`).
+    func splitWithCurrent(_ tabID: UUID, inWindow window: UUID) {
+        guard let current = activeTabID(inWindow: window), canSplit(tabID, withCurrent: current) else { return }
+        makeSplit(with: tabID, beside: current)
+    }
+
+    /// §10.2's ⌥-click on a link in `tabID`: the link loads in the split's other
+    /// pane, or opens as a new tab that makes a split with `tabID`. False when
+    /// `tabID` cannot be in a split (a §3.3 tile), and the click is an ordinary one.
+    func openBeside(_ url: URL, from tabID: UUID) -> Bool {
+        if let split = split(containing: tabID), let other = split.tabIDs.first(where: { $0 != tabID }) {
+            guard let controller = controller(for: other) else { return false }
+            controller.load(url)
+            return true
+        }
+        guard let tab = list.tab(tabID), tab.kind != .essential else { return false }
+        _ = adoptPopup(from: tabID, url: url, configuration: nil)
+        guard let child = activeTabBySpace[tab.spaceID], child != tabID else { return true }
+        makeSplit(with: child, beside: tabID)
+        return true
+    }
+
+    /// Moves every pane to `spaceID` and keeps them together there, since a split
+    /// moves between Spaces as one unit. `moveTab` lets each pane go as it leaves,
+    /// so the split is put back under its own id once they have all arrived.
+    func moveSplit(_ splitID: UUID, toSpace spaceID: UUID) {
+        guard let split = splits.first(where: { $0.id == splitID }), split.spaceID != spaceID,
+              space(spaceID) != nil else { return }
+        undoManager.beginUndoGrouping()
+        for id in split.tabIDs { moveTab(id, toSpace: spaceID) }
+        undoManager.endUndoGrouping()
+        undoManager.setActionName(String(localized: "Move Split"))
+        var moved = split
+        moved.spaceID = spaceID
+        guard split.tabIDs.allSatisfy({ list.tab($0)?.spaceID == spaceID }), let kept = moved.normalised() else { return }
+        splits.removeAll { $0.id == splitID }
+        splits.append(kept)
+        enqueue { store in try? await store.upsert(kept) }
+        notifyChange()
+    }
+
+    /// The menu on a split's sidebar row (§10.3), bound to that split.
+    func splitMenuActions(for splitID: UUID) -> SplitMenu.Actions? {
+        guard let split = splits.first(where: { $0.id == splitID }) else { return nil }
+        let elsewhere = spaces.filter { $0.id != split.spaceID }
+        return SplitMenu.Actions(
+            separate: { [weak self] in self?.separate(splitID) },
+            swap: { [weak self] in self?.swapPanes(of: splitID) },
+            closeAll: { [weak self] in
+                guard let self, let current = splits.first(where: { $0.id == splitID }) else { return }
+                closeTabs(current.tabIDs, named: String(localized: "Close Split"))
+            },
+            spaces: elsewhere.map { space in
+                (space, { [weak self] in self?.moveSplit(splitID, toSpace: space.id) })
+            }
+        )
+    }
+
     /// Separate: both tabs stay, as ordinary rows, and the focused one stays on screen.
     func separate(_ splitID: UUID) {
         guard let split = splits.first(where: { $0.id == splitID }) else { return }
