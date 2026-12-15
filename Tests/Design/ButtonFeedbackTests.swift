@@ -369,3 +369,33 @@ extension ButtonFeedbackTests {
         }
     }
 }
+
+extension ButtonFeedbackTests {
+
+    /// A split pane's bar: back and forward hand their press to `NavCluster`,
+    /// Swap and Close to their capsule, and reload is the pill's own chip,
+    /// which swells itself.
+    func testAPaneBarsButtonsAllAnswerAPress() {
+        let bar = PaneBar()
+        bar.frame = NSRect(x: 0, y: 0, width: 640, height: PaneBar.height)
+        bar.update(PaneBarModel(canGoBack: true, canGoForward: true))
+        bar.layoutSubtreeIfNeeded()
+        let chevrons = descendants(of: bar.nav, ofType: GlassButton.self)
+        let actions = descendants(of: bar.actions, ofType: GlassButton.self)
+        XCTAssertEqual(chevrons.count + actions.count, 4, "the bar has lost a button, or grown one this test does not know")
+        let held: [(String, NSView, NSView)] = [
+            ("Back", chevrons[0], bar.nav), ("Forward", chevrons[1], bar.nav),
+            ("Swap Panes", actions[0], bar.actions), ("Close Pane", actions[1], bar.actions),
+            ("Reload", bar.pill.reload, bar.pill.reload)
+        ]
+        for (name, button, swells) in held {
+            button.mouseDown(with: mouse(.leftMouseDown, in: button))
+            XCTAssertEqual(scale(of: swells), Tokens.Motion.pressSwell, accuracy: 0.001, "\(name) did not answer a press")
+            if swells !== button {
+                XCTAssertEqual(scale(of: button), 1, accuracy: 0.001, "\(name) swelled inside its capsule")
+            }
+            button.mouseUp(with: mouse(.leftMouseUp, in: button))
+            XCTAssertEqual(scale(of: swells), 1, accuracy: 0.001, "\(name) stayed swollen")
+        }
+    }
+}
