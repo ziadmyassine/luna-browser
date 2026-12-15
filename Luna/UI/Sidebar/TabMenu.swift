@@ -4,10 +4,12 @@
 //
 //  §3.4a's tab menu: right-click a row in §3.4's list. In the reference's order
 //  and groups (`inspiration/tab-context-menu.png`): pin, §3.4b's folder,
-//  duplicate, copy link, the three that change what the row is, then close. Its
-//  missing items — Split, Chat, Move to Profile or Window, Bookmarks — are
-//  declined, not deferred: a menu listing what an app cannot do teaches the user
-//  to stop reading it. A tile gets no folder item; §3.3's grid holds no folders.
+//  duplicate and §10's split, copy link, the three that change what the row is,
+//  then close. Split sits beside Duplicate, away from Close: both open the page
+//  somewhere new. Its other missing items — Chat, Move to Profile or Window,
+//  Bookmarks — are declined, not deferred: a menu listing what an app cannot do
+//  teaches the user to stop reading it. A tile gets no folder item; §3.3's grid
+//  holds no folders.
 //
 //  A plain `NSMenu`, which on macOS 26 is the liquid-glass menu. Glyphs ride in
 //  the titles because `NSMenuItem.image` draws nothing here — see
@@ -47,6 +49,9 @@ enum TabMenu {
         /// and nil when they would close nothing, so the item is left out.
         var closeOthers: (() -> Void)?
         var closeBelow: (() -> Void)?
+        /// §10: this tab beside the one on screen. Nil when there is nothing to split
+        /// with — no tab on screen, this tab itself, or the two already together.
+        var split: (() -> Void)?
     }
 
     /// - Parameter group: the §3.4b folder this tab is already in, if any.
@@ -95,6 +100,9 @@ enum TabMenu {
             symbol: "plus.square.on.square",
             action: actions.duplicate
         ))
+        if let split = actions.split {
+            menu.addItem(item(String(localized: "Split with Current Tab"), symbol: "rectangle.split.2x1", action: split))
+        }
         menu.addItem(.separator())
 
         menu.addItem(copyLink(tab.url))

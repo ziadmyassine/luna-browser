@@ -198,7 +198,12 @@ extension BrowserSession {
             rename: { [weak self] name in self?.renameTab(id, to: name) },
             setIcon: { [weak self] symbol in self?.setIcon(symbol, forTab: id) },
             setMuted: { [weak self] muted in self?.setMuted(muted, tab: id) },
-            close: { [weak self] in self?.closeTab(id) }
+            close: { [weak self] in self?.closeTab(id) },
+            split: canSplit(id, withCurrent: activeTabID)
+                ? { [weak self] in
+                    guard let self, let current = activeTabID else { return }
+                    makeSplit(with: id, beside: current)
+                } : nil
         )
     }
 

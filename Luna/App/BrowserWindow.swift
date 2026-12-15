@@ -57,6 +57,8 @@ final class BrowserWindow {
     /// Where a file or link dragged over the window opens if it is let go of
     /// now — nil for where a new tab opens anyway (§6.6).
     private(set) var dropLanding: SidebarDestination?
+    /// §10's panes, made the first time this window shows a split and kept for the next.
+    private var splitContent: SplitContentView?
 
     /// - Parameter controller: made by the caller, because the launch puts a
     ///   window on screen before there is a session to put in it — §19.1's
@@ -79,8 +81,33 @@ final class BrowserWindow {
     /// rather than copying it — so the page follows the window that asked last,
     /// which is the front one.
     func render() {
-        controller.setContent(activeTabID.flatMap { session.webView(for: $0) })
+        controller.setContent(pageContent())
         nameTheWindow()
+    }
+
+    /// The selected tab's page, or §10's split when that tab is one of its panes. Every
+    /// pane is on screen, so waking each is the §19.4 rule kept rather than broken.
+    private func pageContent() -> NSView? {
+        guard let active = activeTabID else { return nil }
+        guard let split = session.split(containing: active) else { return session.webView(for: active) }
+        var pages: [UUID: NSView] = [:]
+        for id in split.tabIDs { pages[id] = session.webView(for: id) }
+        let view = splitContent ?? makeSplitContent()
+        view.show(split, pages: pages, focused: active)
+        return view
+    }
+
+    private func makeSplitContent() -> SplitContentView {
+        let view = SplitContentView()
+        view.onFocusRequest = { [weak self] tabID in
+            guard let self else { return }
+            session.focusPane(tabID: tabID, inWindow: id)
+        }
+        view.onFractionsChange = { [weak self] splitID, fractions in
+            self?.session.setFractions(fractions, of: splitID)
+        }
+        splitContent = view
+        return view
     }
 
     /// The window's title, which §30.1 hides and macOS still reads: the Window
