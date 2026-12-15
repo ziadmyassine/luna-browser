@@ -305,6 +305,8 @@ final class BrowserSession {
     /// tab reopened out of one brings it back. This launch only: the row on
     /// disk is gone, and a tab reopened after a relaunch comes back loose.
     var emptiedGroups: [UUID: TabGroup] = [:]
+    /// §10's splits, every Space's. Written only by `BrowserSession+Splits.swift`.
+    var splits: [Split] = []
     /// §3.4b folders whose Luna Control client is working in them right now,
     /// which the sidebar marks. Written only by `BrowserSession+Control.swift`.
     var controlledGroupIDs: Set<UUID> = []
@@ -370,12 +372,14 @@ final class BrowserSession {
         var tabs: [UUID: [Tab]] = [:]
         var groups: [UUID: [TabGroup]] = [:]
         var archived: [Tab] = []
+        var splits: [Split] = []
         for space in spaces {
             // One query per Space, not two: the archive is the same table.
             let all = try await store.tabs(inSpace: space.id, includeArchived: true)
             tabs[space.id] = all.filter { $0.archivedAt == nil }
             archived += all.filter { $0.archivedAt != nil }
             groups[space.id] = try await store.groups(inSpace: space.id)
+            splits += try await store.splits(inSpace: space.id)
         }
         let remembered = UserDefaults.standard.string(forKey: activeSpaceKey).flatMap(UUID.init(uuidString:))
         let session = BrowserSession(
@@ -386,6 +390,7 @@ final class BrowserSession {
             activeSpaceID: (spaces.first { $0.id == remembered } ?? spaces[0]).id,
             isPrivate: isPrivate
         )
+        session.splits = splits
         // §3.4b's tier holds folders and nothing else, and a database written
         // before that rule has loose rows standing in it. Here rather than in a
         // schema migration: the fix is a folder and a run of `groupID`s, which

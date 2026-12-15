@@ -75,6 +75,8 @@ extension BrowserSession {
         // `⌘W` is the one thing that takes a tab out from under its folded
         // folder: its page is gone, whatever happens to its row.
         folderPeeks.remove(id)
+        // §10: a closed pane leaves its split, and the pane beside it takes its place.
+        let partner = releaseFromSplit(id)
         if tab.kind == .essential {
             sendTileHome(id, in: tab.spaceID)
             return
@@ -88,7 +90,7 @@ extension BrowserSession {
             return
         }
         // Read before the removal, while the closing tab still has neighbours.
-        let successor = rowBelow(id, in: tab.spaceID)
+        let successor = partner ?? rowBelow(id, in: tab.spaceID)
         tab.archivedAt = Date()
         forget(id)
         persistAll(list.remove(id))
@@ -321,6 +323,8 @@ extension BrowserSession {
         let oldIndex = list.indexInSection(of: id) ?? 0
         let oldKind = tab.kind
         let oldGroup = tab.groupID
+        // A split's panes share a Space, so one carried out leaves it.
+        releaseFromSplit(id)
         // A Favorite is a login tile and Favorites belong to the Profile (§2),
         // so one carried across a Profile boundary lands as a pinned tab rather
         // than joining another cookie jar's tiles.

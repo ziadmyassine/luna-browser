@@ -46,9 +46,9 @@ extension BrowserSession {
 
     /// Every tab some window has on screen: what §19.2's sweep may never put to
     /// sleep. Not just `activeTabID`, which is the front window's — a window
-    /// behind it is still being looked at.
+    /// behind it is still being looked at, and so is every pane of a split.
     var visibleTabIDs: Set<UUID> {
-        Set(windowFocus.keys.compactMap { activeTabID(inWindow: $0) })
+        windowFocus.keys.reduce(into: []) { $0.formUnion(visibleTabIDs(inWindow: $1)) }
     }
 
     /// Every tab in the Space `window` is showing, in the order §3.4 draws.
