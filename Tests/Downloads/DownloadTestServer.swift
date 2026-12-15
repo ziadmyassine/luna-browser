@@ -54,6 +54,10 @@ final class DownloadTestServer {
     var ignoresRange = false
     /// Sends range bodies at the same pace as plain ones.
     var pacesRanges = false
+    /// While set, paced bodies stop after their first chunk, the one WebKit
+    /// needs before it asks for a destination: a download stays running
+    /// for exactly as long as a test needs, however slow the machine.
+    var holding = false
     /// Bodies by path (`/hls/master.m3u8`). With any set, a path not here
     /// is a 404 rather than the big file.
     var files: [String: Data] = [:]
@@ -221,14 +225,23 @@ final class DownloadTestServer {
                     return
                 }
                 if paced {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
-                        MainActor.assumeIsolated { self.send(from: end, to: limit, on: connection, paced: paced) }
-                    }
+                    self.sendLater(from: end, to: limit, on: connection)
                 } else {
                     self.send(from: end, to: limit, on: connection, paced: paced)
                 }
             }
         })
+    }
+
+    /// The next paced chunk, 25 ms on, or once `holding` is let go.
+    private func sendLater(from offset: Int, to limit: Int, on connection: NWConnection) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return connection.cancel() }
+                if self.holding { return self.sendLater(from: offset, to: limit, on: connection) }
+                self.send(from: offset, to: limit, on: connection, paced: true)
+            }
+        }
     }
 }
 

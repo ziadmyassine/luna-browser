@@ -63,14 +63,15 @@ final class DownloadQueueTests: XCTestCase {
     }
 
     func testFinishingOnePromotesTheOldestQueued() async throws {
-        // 20 MB paced at about 5 MB/s: four seconds for the queue to form
-        // behind the first, and for the second to still be running after.
+        // The server holds the first body until the queue has formed behind
+        // it; timed by pacing alone, a loaded runner could finish it first.
         // The second resumes with a `Range`, paced too: unpaced it could
         // finish between two polls and read as never having taken the slot.
-        let server = try DownloadTestServer()
+        let server = try DownloadTestServer(size: 4 * 1024 * 1024)
         defer { server.stop() }
         try await server.ready()
         server.pacesRanges = true
+        server.holding = true
         let manager = makeManager()
         manager.queue.cap = 1
 
@@ -82,6 +83,7 @@ final class DownloadQueueTests: XCTestCase {
         try await until { newer.state == .queued }
         XCTAssertEqual(first.state, .inProgress, "the first finished before the queue formed; the test proves nothing")
 
+        server.holding = false
         try await until(seconds: 20) { first.state == .finished && older.state != .queued }
 
         XCTAssertEqual(older.state, .inProgress, "the oldest queued download did not take the free slot")

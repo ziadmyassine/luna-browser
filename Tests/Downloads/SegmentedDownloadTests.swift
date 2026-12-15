@@ -63,7 +63,9 @@ final class SegmentedDownloadTests: XCTestCase {
     }
 
     func testA200ToARangeFallsBackToWebKit() async throws {
-        let server = try DownloadTestServer(size: 8 * 1024 * 1024)
+        // Just over `SegmentGate.minimumLength`, so it is offered the slices;
+        // the fallback's plain body is paced, so every megabyte is 0.2 s.
+        let server = try DownloadTestServer(size: 6 * 1024 * 1024)
         defer { server.stop() }
         server.ignoresRange = true
         try await server.ready()
@@ -179,7 +181,7 @@ final class SegmentedDownloadTests: XCTestCase {
     /// time taken is at least what the bucket allows. Throughput against the
     /// limit is `TokenBucketTests`, on a simulated clock.
     func testSpeedLimitHoldsOnTheSlices() async throws {
-        let limit = 4 * 1024 * 1024
+        let limit = 8 * 1024 * 1024
         UserDefaults.standard.set(limit, forKey: SegmentGate.speedLimitKey)
         let server = try DownloadTestServer(size: 16 * 1024 * 1024)
         defer { server.stop() }
