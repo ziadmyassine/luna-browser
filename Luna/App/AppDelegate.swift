@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var downloads: DownloadManager?
     /// How many downloads are still running, or nil before there is a manager
     /// to ask. §3.1's quit sheet is the only caller: a download is the one
-    /// thing in Luna that quitting destroys rather than parks.
+    /// thing in Luna that quitting interrupts.
     var downloadsInFlight: Int? {
         downloads.map { manager in manager.items.filter { $0.state == .inProgress }.count }
     }
@@ -382,6 +382,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard session != nil else { return .terminateNow }
         Task {
+            // Not part of `flush()`, which also runs when the app is put in the
+            // background: this stops the downloads.
+            await downloads?.flush()
             await flush()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

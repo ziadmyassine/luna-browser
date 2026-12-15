@@ -121,9 +121,10 @@ enum SettingsRow {
         isEnabled: Bool = true,
         disabledReason: String? = nil,
         limit: Formatter? = nil,
+        isSecure: Bool = false,
         onChange: @escaping (String) -> Void
     ) -> NSView {
-        let field = SettingsTextField(string: value)
+        let field: NSTextField = isSecure ? SettingsSecureField(string: value) : SettingsTextField(string: value)
         field.placeholderString = placeholder
         field.formatter = limit
         field.cell?.sendsActionOnEndEditing = true

@@ -15,8 +15,9 @@
 //  extension, and either leaves the user unable to tell which file landed.
 //
 //  Each row carries one trailing glyph and it is the useful one for that
-//  row's state — Show in Finder for a file that is on disk, Retry for one that
-//  is not. A row that offered both would be offering one that does nothing.
+//  row's state: Show in Finder for a file on disk, Pause for one running or
+//  waiting, Resume for a paused one, Retry for one that failed. A row that
+//  offered two would be offering one that does nothing.
 //
 
 import AppKit
@@ -28,6 +29,7 @@ final class DownloadsPanelListView: NSView {
     var onOpen: ((DownloadItem) -> Void)?
     var onReveal: ((DownloadItem) -> Void)?
     var onRetry: ((DownloadItem) -> Void)?
+    var onPause: ((DownloadItem) -> Void)?
 
     private(set) var items: [DownloadItem] = []
     private var selectedID: UUID?
@@ -117,6 +119,8 @@ final class DownloadsPanelListView: NSView {
     private func performTrailingAction(on item: DownloadItem) {
         if item.isOnDisk {
             onReveal?(item)
+        } else if item.isLive {
+            onPause?(item)
         } else if item.canRetry {
             onRetry?(item)
         }
@@ -193,7 +197,7 @@ final class DownloadsPanelRowView: NSView {
     let item: DownloadItem
 
     var onClick: (() -> Void)?
-    /// The trailing glyph — Show in Finder, or Retry.
+    /// The trailing glyph: Show in Finder, Pause, Resume or Retry.
     var onAction: (() -> Void)?
     var onHover: (() -> Void)?
 
@@ -208,7 +212,7 @@ final class DownloadsPanelRowView: NSView {
     private let icon = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
-    private let action = RowGlyphView()
+    let trailingGlyph = RowGlyphView()
     /// §5.0's read-out. Only a live download has one — a finished file is not
     /// at 100 %, it is done, and a full bar left lying under it is a control
     /// still saying something about work that is over.
@@ -223,7 +227,7 @@ final class DownloadsPanelRowView: NSView {
         name.lineBreakMode = .byTruncatingMiddle
         name.cell?.truncatesLastVisibleLine = true
         status.lineBreakMode = .byTruncatingTail
-        action.onActivate = { [weak self] in self?.onAction?() }
+        trailingGlyph.onActivate = { [weak self] in self?.onAction?() }
 
         let text = NSStackView(views: [name, status])
         text.orientation = .vertical
@@ -232,7 +236,7 @@ final class DownloadsPanelRowView: NSView {
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let stack = NSStackView(views: [icon, text, NSView(), action])
+        let stack = NSStackView(views: [icon, text, NSView(), trailingGlyph])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = Tokens.Metric.rowIconGap
@@ -253,8 +257,8 @@ final class DownloadsPanelRowView: NSView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: Tokens.Metric.essentialsIcon),
             icon.heightAnchor.constraint(equalToConstant: Tokens.Metric.essentialsIcon),
-            action.widthAnchor.constraint(equalToConstant: Tokens.Metric.rowTrailingChip.width),
-            action.heightAnchor.constraint(equalToConstant: Tokens.Metric.rowTrailingChip.height),
+            trailingGlyph.widthAnchor.constraint(equalToConstant: Tokens.Metric.rowTrailingChip.width),
+            trailingGlyph.heightAnchor.constraint(equalToConstant: Tokens.Metric.rowTrailingChip.height),
             progress.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
             progress.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Tokens.Metric.rowGap),
@@ -307,24 +311,21 @@ final class DownloadsPanelRowView: NSView {
     }
 
     private func applyTrailingGlyph() {
-        if item.isOnDisk {
-            action.isHidden = false
-            action.configure(
-                symbolName: "folder",
-                label: String(localized: "Show in Finder"),
-                pointSize: Tokens.Metric.pillGlyphSize
-            )
+        let glyph: (symbol: String, label: String)? = if item.isOnDisk {
+            ("folder", String(localized: "Show in Finder"))
+        } else if item.state == .queued || (item.state == .inProgress && item.destination != nil) {
+            ("pause", String(localized: "Pause"))
+        } else if item.state == .paused, item.canRetry {
+            ("play", String(localized: "Resume"))
         } else if item.canRetry {
-            action.isHidden = false
-            action.configure(
-                symbolName: "arrow.clockwise",
-                label: String(localized: "Retry"),
-                pointSize: Tokens.Metric.pillGlyphSize
-            )
+            ("arrow.clockwise", String(localized: "Retry"))
         } else {
-            // A download still running has nothing to offer yet.
-            action.isHidden = true
+            // Not yet given a destination: there is nothing to pause.
+            nil
         }
+        trailingGlyph.isHidden = glyph == nil
+        guard let glyph, glyph.label != trailingGlyph.accessibilityLabel() else { return }
+        trailingGlyph.configure(symbolName: glyph.symbol, label: glyph.label, pointSize: Tokens.Metric.pillGlyphSize)
     }
 
     /// `ByteCountFormatter` is not cheap to build and the status line is
@@ -355,11 +356,20 @@ final class DownloadsPanelRowView: NSView {
             }
             let done = Self.bytes.string(fromByteCount: progress.completedUnitCount)
             let total = Self.bytes.string(fromByteCount: progress.totalUnitCount)
+            // Said before the user pauses, not after: these bytes are lost.
+            guard item.isResumable else { return String(localized: "\(done) of \(total) · restarts if paused") }
             return String(localized: "\(done) of \(total)")
         case let .failed(reason):
-            return reason
+            return reason.line
+        case .queued:
+            return String(localized: "Waiting for other downloads")
         case .cancelled:
             return String(localized: "Cancelled")
+        case .paused:
+            guard item.totalBytes > 0 else { return String(localized: "Paused") }
+            let done = Self.bytes.string(fromByteCount: item.bytesReceived)
+            let total = Self.bytes.string(fromByteCount: item.totalBytes)
+            return String(localized: "Paused at \(done) of \(total)")
         }
     }
 
@@ -372,7 +382,7 @@ final class DownloadsPanelRowView: NSView {
         status.font = Tokens.TypeScale.settingsCaption
         name.textColor = isSelected ? Tokens.Text.primary : Tokens.Text.secondary
         status.textColor = Tokens.Text.tertiary
-        action.tint = isSelected ? Tokens.Text.primary : Tokens.Text.secondary
+        trailingGlyph.tint = isSelected ? Tokens.Text.primary : Tokens.Text.secondary
         needsDisplay = true
     }
 

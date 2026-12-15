@@ -217,4 +217,34 @@ struct StoreMigrationTests {
         }
         #expect(controlRows == 1)
     }
+
+    // MARK: - v19, downloads that outlive the app
+
+    /// An unfinished download is kept per Space, goes with its Space, and is never put
+    /// in the sync outbox: its paths mean nothing on another Mac.
+    @Test func v19CreatesDownloadsAndCascadesOnSpaceDelete() async throws {
+        let (store, space) = try await makeTemporaryStoreWithSpace()
+        let other = Space(name: "Work", symbolName: "hammer", gradient: .defaultSpace)
+        try await store.upsert(other)
+        let record = DownloadRecord(
+            id: UUID(),
+            spaceID: other.id,
+            url: URL(string: "https://files.example/big.bin")!,
+            destinationPath: "/tmp/big.bin",
+            partialPath: "/tmp/big.bin.lunadownload",
+            state: .paused,
+            resumeData: Data([1, 2, 3]),
+            bytesReceived: 3,
+            totalBytes: 10,
+            etag: "\"abc\"",
+            startedAt: Date(timeIntervalSince1970: 1_000)
+        )
+        try await store.save(record)
+        #expect(try await store.downloads() == [record])
+        #expect(try await store.syncOutbox().isEmpty)
+
+        try await store.delete(spaceID: other.id)
+        #expect(try await store.downloads().isEmpty)
+        #expect(try await store.spaces().map(\.id) == [space])
+    }
 }

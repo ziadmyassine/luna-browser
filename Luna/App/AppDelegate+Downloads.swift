@@ -20,6 +20,7 @@ extension AppDelegate {
         let session = window.session
         let controller = window.controller
         let (manager, panel) = downloadsManagerAndPanel()
+        if manager.persistence == nil, !session.isPrivate { restoreDownloads(into: manager, session: session) }
         guard let sidebar = window.sidebar, let topBar = window.topBar else { return }
         // §15.3's list is the whole of the downloads UI, and these two
         // buttons are the two places it stands. Same pop-out, two ends of the
@@ -60,14 +61,29 @@ extension AppDelegate {
         // another Space, because a list that opens without the row it opened
         // for is worse than no list at all.
         manager.onBegin = { [weak self] item in
-            guard let self, item.spaceID == front?.activeSpaceID else { return }
+            guard let self, item.announcesItself, item.spaceID == front?.activeSpaceID else { return }
             announceDownload(item)
         }
         manager.onFinish = { [weak self] item in
-            guard let self, item.spaceID == front?.activeSpaceID else { return }
+            guard let self, item.announcesItself, item.spaceID == front?.activeSpaceID else { return }
             announceCompletion()
         }
         return (manager, panel)
+    }
+
+    /// What the last run left unfinished, back in the list, and one toast
+    /// offering to resume what a quit paused.
+    private func restoreDownloads(into manager: DownloadManager, session: BrowserSession) {
+        guard let store else { return }
+        manager.persistence = DownloadPersistence(store: store)
+        Task { [weak self, weak manager] in
+            guard let restored = await manager?.restore(into: session) else { return }
+            let paused = restored.filter { $0.state == .paused }
+            guard !paused.isEmpty else { return }
+            PageToast.downloadsPaused(paused.map(\.filename)) { [weak manager] in
+                manager?.resumeAll()
+            }.show(in: self?.browserWindow?.window)
+        }
     }
 
     /// Where a download ends up, in the layout that is on screen: the button
@@ -83,7 +99,7 @@ extension AppDelegate {
     /// collapsed sidebar is still the sidebar layout — its button is parked
     /// off-screen and everything here falls back to the corner it would have
     /// been in.
-    private struct DownloadsSite {
+    struct DownloadsSite {
         let anchor: NSView
         let catcher: NSView
         /// Which way a pop-out grows out of the button — and, because it is the
@@ -93,7 +109,7 @@ extension AppDelegate {
         let edge: PopoutEdge
     }
 
-    private func downloadsSite() -> DownloadsSite? {
+    func downloadsSite() -> DownloadsSite? {
         switch Settings.chromeLayout {
         case .topBar:
             guard let bar = topBar, let anchor = bar.downloadsAnchor else { return nil }
@@ -182,5 +198,27 @@ extension AppDelegate {
         guard let window = root.window else { return centre }
         let pointer = root.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         return root.bounds.contains(pointer) ? pointer : centre
+    }
+}
+
+extension PageToast {
+
+    /// At launch: downloads the last quit stopped, waiting in the list.
+    /// Resume picks them all up from where they stopped.
+    static func downloadsPaused(_ names: [String], resume: @escaping @MainActor () -> Void) -> PageToast {
+        PageToast(
+            symbol: "arrow.down.circle",
+            text: names.count == 1
+                ? String(localized: "Download paused")
+                : String(localized: "\(names.count) downloads paused"),
+            detail: names.count == 1 ? names.first : nil,
+            actions: [Action(
+                title: String(localized: "Resume"),
+                label: names.count == 1
+                    ? String(localized: "Resume the download")
+                    : String(localized: "Resume all \(names.count) downloads"),
+                run: resume
+            )]
+        )
     }
 }

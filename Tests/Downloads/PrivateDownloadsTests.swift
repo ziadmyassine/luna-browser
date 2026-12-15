@@ -9,6 +9,7 @@
 
 import AppKit
 import BrowserKit
+import WebKit
 import XCTest
 @testable import Luna
 
@@ -51,6 +52,36 @@ final class PrivateDownloadsTests: XCTestCase {
 
         manager.forget(secret)
         XCTAssertEqual(manager.items.map(\.id), [kept.id])
+    }
+
+    /// WebKit answers `cancel` through its completion handler and never calls
+    /// `didFailWithError`, so a stopped download has to be let go there or
+    /// its delegate stays in the manager for good.
+    func testForgettingAPrivateSessionStopsItsLiveDownloads() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        UserDefaults.standard.set(directory.path(percentEncoded: false), forKey: DownloadDestination.directoryKey)
+        UserDefaults.standard.set(false, forKey: DownloadDestination.askKey)
+        defer { UserDefaults.standard.removeObject(forKey: DownloadDestination.directoryKey) }
+        let server = try DownloadTestServer()
+        defer { server.stop() }
+        try await server.ready()
+        let secret = try await makeSession(isPrivate: true)
+        let manager = DownloadManager()
+        let webView = WebViewFactory.makeWebView(dataStore: .nonPersistent())
+        let download = await webView.startDownload(using: URLRequest(url: server.url))
+        let item = manager.begin(download, inSpace: secret.activeSpaceID, session: secret)
+        let deadline = Date().addingTimeInterval(10)
+        while item.destination == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(manager.liveTasks, 1)
+
+        manager.forget(secret)
+        let stopped = Date().addingTimeInterval(5)
+        while manager.liveTasks > 0, Date() < stopped { try await Task.sleep(for: .milliseconds(20)) }
+
+        XCTAssertEqual(manager.liveTasks, 0, "a cancelled download stayed in the manager")
+        XCTAssertTrue(manager.items.isEmpty)
+        withExtendedLifetime(webView) {}
+        secret.tearDown()
     }
 
     func testAPrivateQuarantineKeepsTheFlagAndDropsTheURLs() async throws {

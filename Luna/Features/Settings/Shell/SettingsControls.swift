@@ -258,11 +258,13 @@ final class SettingsTextField: NSTextField {
 @MainActor
 final class SettingsTextFieldCell: NSTextFieldCell {
 
-    private func centred(_ rect: NSRect) -> NSRect {
+    static func centred(_ rect: NSRect, font: NSFont?) -> NSRect {
         let line = (font ?? Tokens.TypeScale.settingsRow).boundingRectForFont.height
         let inset = max((rect.height - line) / 2, 0)
         return rect.insetBy(dx: Tokens.Metric.pillTextInset, dy: inset)
     }
+
+    private func centred(_ rect: NSRect) -> NSRect { Self.centred(rect, font: font) }
 
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         super.drawingRect(forBounds: centred(rect))
@@ -294,6 +296,86 @@ final class SettingsTextFieldCell: NSTextFieldCell {
             start: start,
             length: length
         )
+    }
+}
+
+/// `SettingsTextField` for a secret: the same well, bullets for the text.
+/// A subclass of `NSSecureTextField` because the masking lives in its cell
+/// and field editor, which `SettingsTextField`'s cell does not have.
+@MainActor
+final class SettingsSecureField: NSSecureTextField {
+
+    init(string: String) {
+        super.init(frame: .zero)
+        stringValue = string
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        focusRingType = .none
+        usesSingleLineMode = true
+        cell?.wraps = false
+        cell?.isScrollable = true
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        font = Tokens.TypeScale.settingsRow
+        textColor = Tokens.Text.primary
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("Luna builds its chrome in code; there is no nib to decode.")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        var size = super.intrinsicContentSize
+        size.height = SettingsMetrics.controlHeight
+        return size
+    }
+
+    override var isEnabled: Bool {
+        didSet { textColor = isEnabled ? Tokens.Text.primary : Tokens.Text.disabled }
+    }
+
+    override func drawFocusRingMask() {}
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let layer {
+            layer.cornerRadius = SettingsMetrics.controlCorner
+            layer.backgroundColor = Tokens.Surface.well.cgColor
+            layer.borderWidth = Tokens.Metric.hairline
+            layer.borderColor = Tokens.Line.border.cgColor
+        }
+        super.draw(dirtyRect)
+    }
+
+    override static var cellClass: AnyClass? {
+        get { SettingsSecureFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+}
+
+@MainActor
+final class SettingsSecureFieldCell: NSSecureTextFieldCell {
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        super.drawingRect(forBounds: SettingsTextFieldCell.centred(rect, font: font))
+    }
+
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+        let rect = SettingsTextFieldCell.centred(rect, font: font)
+        super.edit(withFrame: rect, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor: NSText,
+        delegate: Any?,
+        start: Int,
+        length: Int
+    ) {
+        let rect = SettingsTextFieldCell.centred(rect, font: font)
+        super.select(withFrame: rect, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
     }
 }
 

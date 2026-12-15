@@ -14,6 +14,7 @@
 //
 
 import AppKit
+import BrowserKit
 import Foundation
 import UniformTypeIdentifiers
 import WebKit
@@ -25,13 +26,16 @@ final class DownloadItem {
     enum State: Equatable {
         case inProgress
         case finished
-        /// `localizedDescription` of the underlying error. Resumable when
-        /// `resumeData` is non-nil.
-        case failed(String)
+        /// Resumable when `resumeData` is non-nil.
+        case failed(DownloadInterruptReason)
         case cancelled
+        /// Stopped with its resume data, by the user or by a quit.
+        case paused
+        /// Parked with its resume data until one of `DownloadQueue.cap` slots frees.
+        case queued
     }
 
-    let id = UUID()
+    let id: UUID
     /// The request that started it — what a retry re-issues when there is no
     /// resume data.
     let request: URLRequest?
@@ -45,7 +49,7 @@ final class DownloadItem {
     let spaceID: UUID?
     /// The name an extension asked for (`chrome.downloads`), over the server's.
     let requestedName: String?
-    let startedAt = Date()
+    let startedAt: Date
     /// The session the page was in: a retry goes back through its cookies and
     /// nobody else's, and a §5.6 window takes its rows with it when it closes.
     private(set) weak var session: BrowserSession?
@@ -60,15 +64,40 @@ final class DownloadItem {
     /// this object is the only source of progress (§15.1a).
     private(set) var progress: Progress?
     private(set) var resumeData: Data?
+    /// `destination` plus `.lunadownload`, where WebKit writes until the file
+    /// is whole, so nothing truncated ever sits under the real name.
+    private(set) var partialURL: URL?
+    /// The server's validators, which decide whether the bytes so far may be
+    /// continued (`ResumePolicy`).
+    private(set) var etag: String?
+    private(set) var lastModified: String?
+    /// How far it got, for a row that has no live `progress`: a paused one.
+    private(set) var bytesReceived: Int64 = 0
+    private(set) var totalBytes: Int64 = -1
+    /// Where the bytes come from after redirects, which is where a slice
+    /// asks. Not kept across a quit: the request's URL redirects there again.
+    private(set) var sourceURL: URL?
+    /// When the bytes began arriving this time, for the rate `SegmentGate`
+    /// judges the next download by.
+    private(set) var writingSince: Date?
+    /// The server refused ranges of this file, so it stays with WebKit.
+    private(set) var staysWithWebKit = false
+    /// Whether its start and its finish are thrown at the Downloads button.
+    /// Off for a batch, which opens the list once (`DownloadManager.enqueue`).
+    var announcesItself = true
 
     init(
+        id: UUID = UUID(),
         request: URLRequest?,
         pageURL: URL?,
         filename: String,
         spaceID: UUID?,
         session: BrowserSession? = nil,
-        requestedName: String? = nil
+        requestedName: String? = nil,
+        startedAt: Date = Date()
     ) {
+        self.id = id
+        self.startedAt = startedAt
         self.request = request
         self.pageURL = pageURL
         self.filename = filename
@@ -78,17 +107,78 @@ final class DownloadItem {
         isPrivate = session?.isPrivate ?? false
     }
 
+    /// A row the last run left. Paused when a quit stopped it with resume
+    /// data; failed when Luna was not there to stop it, which leaves none, so
+    /// Retry starts it again. A request with a body is not kept, so one of
+    /// those can only be resumed.
+    convenience init(record: DownloadRecord, session: BrowserSession?) {
+        var request = URLRequest(url: record.url)
+        request.httpMethod = record.method
+        if let referer = record.referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
+        let destination = URL(filePath: record.destinationPath, directoryHint: .notDirectory)
+        self.init(
+            id: record.id,
+            request: record.method == "GET" ? request : nil,
+            pageURL: record.pageURL,
+            filename: destination.lastPathComponent,
+            spaceID: record.spaceID,
+            session: session,
+            requestedName: record.requestedName,
+            startedAt: record.startedAt
+        )
+        self.destination = destination
+        partialURL = URL(filePath: record.partialPath, directoryHint: .notDirectory)
+        etag = record.etag
+        lastModified = record.lastModified
+        bytesReceived = record.bytesReceived
+        totalBytes = record.totalBytes
+        resumeData = record.resumeData
+        state = switch record.state {
+        case .paused where record.resumeData != nil || isResumable: .paused
+        case .interrupted: .failed(DownloadInterruptReason(stored: record.reason))
+        default: .failed(.crash)
+        }
+    }
+
     // MARK: Transitions — only `DownloadManager` drives these.
 
-    func willWrite(to url: URL, progress: Progress?) {
+    func willWrite(to url: URL, partial: URL? = nil, progress: Progress?, response: URLResponse? = nil) {
         destination = url
+        partialURL = partial
         filename = url.lastPathComponent
         self.progress = progress
         state = .inProgress
         resumeData = nil
+        let http = response as? HTTPURLResponse
+        etag = http?.value(forHTTPHeaderField: "ETag")
+        lastModified = http?.value(forHTTPHeaderField: "Last-Modified")
+        sourceURL = response?.url
+        writingSince = Date()
     }
 
-    func finish() {
+    /// Picked up again from resume data, or from the bytes on disk: WebKit
+    /// does not ask for a destination a second time, so the one already
+    /// decided stands.
+    func resumed(progress: Progress) {
+        self.progress = progress
+        state = .inProgress
+        writingSince = Date()
+    }
+
+    /// Ranges were refused: the next start is WebKit's, from the first byte.
+    func stayWithWebKit() {
+        staysWithWebKit = true
+        resumeData = nil
+    }
+
+    /// `url` is where the whole file ended up, which is the destination unless
+    /// that name was taken while it downloaded.
+    func finish(at url: URL? = nil) {
+        if let url {
+            destination = url
+            filename = url.lastPathComponent
+        }
+        partialURL = nil
         state = .finished
         progress = nil
         openIfSafeAndAsked()
@@ -112,9 +202,31 @@ final class DownloadItem {
     }
 
     func fail(_ error: any Error, resumeData: Data?) {
+        fail(DownloadInterruptReason(error: error), resumeData: resumeData)
+    }
+
+    func fail(_ reason: DownloadInterruptReason, resumeData: Data?) {
         // A user-cancelled download is not a failure to show in red.
-        let cancelled = (error as NSError).code == NSUserCancelledError
-        state = cancelled ? .cancelled : .failed(error.localizedDescription)
+        state = reason == .user ? .cancelled : .failed(reason)
+        keepProgress(resumeData: resumeData)
+    }
+
+    /// Parked until a slot frees, by `DownloadManager`.
+    func queue(resumeData: Data?) {
+        state = .queued
+        keepProgress(resumeData: resumeData)
+    }
+
+    func pause(resumeData: Data?) {
+        state = .paused
+        keepProgress(resumeData: resumeData)
+    }
+
+    private func keepProgress(resumeData: Data?) {
+        if let progress {
+            bytesReceived = progress.completedUnitCount
+            totalBytes = progress.totalUnitCount
+        }
         self.resumeData = resumeData
         progress = nil
     }
@@ -123,6 +235,21 @@ final class DownloadItem {
     /// what consumes it, and it must survive until then.
     func restart() {
         state = .inProgress
+    }
+
+    /// The bytes so far cannot be used: the next try starts from nothing.
+    func discardResumeData() {
+        resumeData = nil
+    }
+
+    /// Running or waiting to: not something Clear takes away.
+    var isLive: Bool {
+        state == .inProgress || state == .queued
+    }
+
+    /// Whether the bytes so far can be continued, by the server's validators.
+    var isResumable: Bool {
+        ResumePolicy.decide(etag: etag, lastModified: lastModified) == .resume
     }
 
     /// True when the file is on disk and can be opened or revealed.
@@ -135,8 +262,8 @@ final class DownloadItem {
     /// cheap, `request` makes it possible at all.
     var canRetry: Bool {
         switch state {
-        case .failed, .cancelled: resumeData != nil || request != nil
-        case .inProgress, .finished: false
+        case .failed, .cancelled, .paused: resumeData != nil || request != nil
+        case .inProgress, .finished, .queued: false
         }
     }
 
@@ -150,8 +277,10 @@ final class DownloadItem {
             let percent = progress.map { Int($0.fractionCompleted * 100) }
             return percent.map { String(localized: "\(filename), downloading, \($0) percent") }
                 ?? String(localized: "\(filename), downloading")
-        case let .failed(reason): return String(localized: "\(filename), download failed: \(reason)")
+        case let .failed(reason): return String(localized: "\(filename), download failed: \(reason.line)")
         case .cancelled: return String(localized: "\(filename), download cancelled")
+        case .paused: return String(localized: "\(filename), download paused")
+        case .queued: return String(localized: "\(filename), waiting for other downloads")
         }
     }
 
@@ -225,9 +354,11 @@ enum DownloadDestination {
                 _ = readdir(listing)
                 closedir(listing)
             }
+            // A name is taken by a file or by another download's partial.
+            let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
             return unique(
                 folder.appending(path: name, directoryHint: .notDirectory),
-                exists: { FileManager.default.fileExists(atPath: $0.path) }
+                exists: { exists($0) || exists(partial(for: $0)) }
             )
         }.value
     }
@@ -250,9 +381,18 @@ enum DownloadDestination {
             forKey: lastAskedKey
         )
         // The panel has already asked whether to replace an existing file,
-        // and WebKit fails a download whose destination exists.
+        // and WebKit fails a download whose destination exists. Its
+        // `.lunadownload` may be another download's bytes, so that one is left
+        // to `DownloadManager.claim`.
         try? FileManager.default.removeItem(at: chosen)
         return chosen
+    }
+
+    /// Where WebKit writes a download bound for `destination` until it is
+    /// whole: beside it, under a name that says it is unfinished.
+    static func partial(for destination: URL) -> URL {
+        destination.deletingLastPathComponent()
+            .appending(path: destination.lastPathComponent + ".lunadownload", directoryHint: .notDirectory)
     }
 
     /// `~/Downloads`, created if the user deleted it.

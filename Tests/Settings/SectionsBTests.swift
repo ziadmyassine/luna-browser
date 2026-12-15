@@ -128,6 +128,49 @@ final class DownloadsSettingTests: XCTestCase {
         super.tearDown()
     }
 
+    /// The download manager's port and secret are the pane's one field shape:
+    /// same height as every control, same width, one trailing edge. The secret
+    /// is masked, and the port shows the app's default until one is typed.
+    func testTheDownloadManagerFieldsShareOneShape() throws {
+        let keys = [Aria2RPC.appKey, Aria2RPC.portKey]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) } }
+        keys.forEach(UserDefaults.standard.removeObject(forKey:))
+
+        let section = DownloadsSection()
+        let body = SettingsBody()
+        section.add(to: body)
+        let host = NSView(frame: NSRect(origin: .zero, size: SettingsMetrics.contentSize))
+        host.addSubview(body.view)
+        NSLayoutConstraint.activate([
+            body.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            body.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            body.view.topAnchor.constraint(equalTo: host.topAnchor)
+        ])
+        host.layoutSubtreeIfNeeded()
+
+        let port = try XCTUnwrap(Self.views(SettingsTextField.self, in: host).first)
+        let secret = try XCTUnwrap(Self.views(SettingsSecureField.self, in: host).first)
+        let portFrame = port.convert(port.bounds, to: host)
+        let secretFrame = secret.convert(secret.bounds, to: host)
+        XCTAssertEqual(portFrame.height, SettingsMetrics.controlHeight)
+        XCTAssertEqual(secretFrame.height, SettingsMetrics.controlHeight)
+        XCTAssertEqual(portFrame.width, secretFrame.width)
+        XCTAssertEqual(portFrame.maxX, secretFrame.maxX)
+        // The host is not flipped: the row under the port is lower in y.
+        XCTAssertLessThanOrEqual(secretFrame.maxY, portFrame.minY, "the secret is not the row under the port")
+        XCTAssertEqual(port.placeholderString, "16800")
+        XCTAssertEqual(port.stringValue, "")
+        XCTAssertEqual(secret.placeholderString, Aria2Secret.exists() ? "Saved in Keychain" : "Required")
+        XCTAssertEqual(secret.stringValue, "", "the stored secret was read into the field")
+        XCTAssertTrue(secret.cell is NSSecureTextFieldCell)
+        XCTAssertTrue(DownloadsSection.keywords.contains("motrix"))
+    }
+
+    private static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        view.subviews.flatMap { ([$0 as? T].compactMap { $0 }) + views(type, in: $0) }
+    }
+
     /// Luna is unsandboxed (D8) so there is no bookmark to resolve — the check
     /// that replaces one is writing a file, because the mode bits lie about TCC.
     func testIsWritableWritesRatherThanAsking() throws {

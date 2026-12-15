@@ -315,7 +315,7 @@ struct BrowserCommand: Identifiable {
         newTab, newWindow, newPrivateWindow, openLocation, openFile, importBookmarks, exportBookmarks,
         duplicateTab, resetPinnedTab,
         renameTab, muteSite, moveToFolder, newFolder, closeTab, closeAllTabs, cleanUpTabs,
-        reopenArchivedTab, closeWindow, downloadPDF, printPage,
+        reopenArchivedTab, closeWindow, downloadLinkedFiles, downloadVideo, downloadPDF, printPage,
         undo, redo, cut, copy, paste, selectAll, find, findNext, findPrevious, useSelectionForFind,
         copyURL, copyMarkdown,
         toggleSidebar, toggleAgent, toggleFavorite, reloadPage, forceReloadPage, stopLoading, openBlockedPopup,
