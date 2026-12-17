@@ -151,11 +151,15 @@ extension BrowserSession {
     /// The tab stays in every window's list. The list is the Space's, and
     /// every window onto the Space draws the same one (§22.6); what moves is
     /// which window is showing the page.
+    ///
+    /// A pane leaves its split first (§10), since a split shows in one window as a
+    /// whole, and a window that had it focused moves to the pane left behind.
     func showTab(_ id: UUID, onlyInWindow window: UUID) {
         guard let tab = list.tab(id) else { return }
+        let partner = releaseFromSplit(id)
         let others = windowFocus.filter { $0.key != window && $0.value.tabBySpace[tab.spaceID] == id }.keys
         if !others.isEmpty {
-            let next = rowBelow(id, in: tab.spaceID)
+            let next = partner ?? rowBelow(id, in: tab.spaceID)
             for other in others { windowFocus[other]?.tabBySpace[tab.spaceID] = next }
             next.map(showUnderFoldedFolder)
         }
