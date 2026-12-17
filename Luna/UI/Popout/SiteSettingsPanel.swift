@@ -368,6 +368,12 @@ final class SiteSettingsRow: NSView {
         }
     }
 
+    /// An action row whose words follow the switches above it.
+    func retitle(_ text: String) {
+        title.stringValue = text
+        if toggle == nil, control == nil { setAccessibilityLabel(text) }
+    }
+
     /// What a click, Return or Space does: flips the switch, or runs the action.
     func choose() {
         guard control == nil else { return }

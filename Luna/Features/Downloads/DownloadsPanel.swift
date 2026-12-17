@@ -31,6 +31,7 @@ final class DownloadsPanel: PopoutPanelView {
     var onOpen: ((DownloadItem) -> Void)?
     var onReveal: ((DownloadItem) -> Void)?
     var onRetry: ((DownloadItem) -> Void)?
+    var onPause: ((DownloadItem) -> Void)?
     var onClear: (() -> Void)?
 
     private let list = DownloadsPanelListView()
@@ -59,7 +60,7 @@ final class DownloadsPanel: PopoutPanelView {
         scroll.isHidden = items.isEmpty
         // Nothing finished or failed means nothing to clear; a live download is
         // not history (`DownloadManager.clearCompleted`).
-        clear.isHidden = !items.contains { $0.state != .inProgress }
+        clear.isHidden = !items.contains { !$0.isLive }
         needsLayout = true
     }
 
@@ -77,6 +78,7 @@ final class DownloadsPanel: PopoutPanelView {
         list.onOpen = { [weak self] item in self?.onOpen?(item) }
         list.onReveal = { [weak self] item in self?.onReveal?(item) }
         list.onRetry = { [weak self] item in self?.onRetry?(item) }
+        list.onPause = { [weak self] item in self?.onPause?(item) }
 
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false

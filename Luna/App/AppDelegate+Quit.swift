@@ -141,14 +141,14 @@ extension AppDelegate {
     /// Tabs are not at stake and the sheet says so. Luna restores the
     /// session, so the honest line is the count plus the promise — and a
     /// warning that overstates what it is guarding is one the user learns to
-    /// click through. A download is at stake: it is the one thing in the app
-    /// that quitting destroys rather than parks, so when one is running it is
-    /// the sentence, and the tab count is not.
+    /// click through. A download is at stake: it is the one thing quitting
+    /// interrupts, paused and offered again at launch, so when one is running
+    /// it is the sentence, and the tab count is not.
     private var quitCaption: String {
         if let running = downloadsInFlight, running > 0 {
             return running == 1
-                ? String(localized: "A download is still going. Quitting stops it.")
-                : String(localized: "\(running) downloads are still going. Quitting stops them.")
+                ? String(localized: "A download is still going. Luna will pick it up next time.")
+                : String(localized: "\(running) downloads are still going. Luna will pick them up next time.")
         }
         guard let session else { return String(localized: "Luna will put everything back next time.") }
         let tabs = session.spaces.reduce(0) { $0 + session.list[$1.id].count }

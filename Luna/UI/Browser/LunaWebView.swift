@@ -34,6 +34,7 @@ final class LunaWebView: WKWebView {
         super.willOpenMenu(menu, with: event)
         offerLinkInNewTab(in: menu)
         takeOverDownloads(in: menu)
+        offerSendLink(in: menu)
     }
 
     private func offerLinkInNewTab(in menu: NSMenu) {
@@ -75,6 +76,23 @@ final class LunaWebView: WKWebView {
         // own item, which is all there was before.
         guard let original = sender.representedObject as? NSMenuItem, let action = original.action else { return }
         NSApp.sendAction(action, to: original.target, from: original)
+    }
+
+    /// Below Download Linked File, while Settings › Downloads has a download
+    /// manager turned on. Offered before the page has said which link it is;
+    /// `SendLink` refuses a link another app cannot fetch. Not in a private
+    /// window: the other app keeps the link and its cookies in its history.
+    func offerSendLink(in menu: NSMenu) {
+        guard Aria2RPC.isEnabled, configuration.websiteDataStore.isPersistent,
+              let download = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierDownloadLinkedFile" })
+        else { return }
+        let item = NSMenuItem(title: SendLink.menuTitle, action: #selector(sendLink(_:)), keyEquivalent: "")
+        item.target = self
+        menu.insertItem(item, at: menu.index(of: download) + 1)
+    }
+
+    @objc private func sendLink(_ sender: NSMenuItem) {
+        SendLink.send(tab?.contextMenuHit?.link, from: self, in: window)
     }
 
     private var tab: TabController? { uiDelegate as? TabController }

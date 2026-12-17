@@ -19,12 +19,26 @@ final class DownloadsSection: SettingsGroup {
 
     static let id = "downloads"
     static let title = String(localized: "Downloads")
-    static let keywords = ["files", "save to", "folder", "destination", "open safe files", "ask where", "save as"]
+    static let keywords = [
+        "files", "save to", "folder", "destination", "open safe files", "ask where", "save as",
+        "motrix", "aria2", "download manager", "rpc"
+    ]
+
+    /// The two rows of the segmented path (`SegmentGate`). Shown only once
+    /// docs/research/DOWNLOADS.md's bench has three connections winning on
+    /// the median (D17); until then the path is reachable from no switch.
+    static let offersSegments = false
+
+    /// Bytes per second, 0 for none.
+    static let speedLimits = [0, 1, 5, 10, 25].map { $0 * 1024 * 1024 }
 
     private let folder = NSPopUpButton(frame: .zero, pullsDown: true)
 
     func add(to body: SettingsBody) {
-        body.card(Self.title, [saveLocationRow(), askEachTimeRow(), autoOpenRow()])
+        var rows = [saveLocationRow(), askEachTimeRow(), autoOpenRow()]
+        if Self.offersSegments { rows += [segmentsRow(), speedLimitRow()] }
+        body.card(Self.title, rows)
+        body.card(String(localized: "Download manager"), [sendToRow(), appRow(), portRow(), secretRow()])
     }
 
     // MARK: Where files go
@@ -125,5 +139,122 @@ final class DownloadsSection: SettingsGroup {
             UserDefaults.standard.set(open, forKey: DownloadDestination.autoOpenKey)
         }
         return (view: row, terms: [title, "open", "auto-open", "safe", "photos", "pdf"])
+    }
+
+    // MARK: Several connections
+
+    private func segmentsRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Download large files over several connections")
+        let row = SettingsRow.toggle(
+            title,
+            value: UserDefaults.standard.bool(forKey: SegmentGate.enabledKey)
+        ) { on in
+            UserDefaults.standard.set(on, forKey: SegmentGate.enabledKey)
+        }
+        return (view: row, terms: [title, "faster", "speed", "parallel", "segmented", "connections"])
+    }
+
+    private func speedLimitRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Speed limit")
+        let options = Self.speedLimits.map { limit in
+            limit == 0 ? String(localized: "No limit") : String(localized: "\(limit / 1024 / 1024) MB/s")
+        }
+        let stored = UserDefaults.standard.integer(forKey: SegmentGate.speedLimitKey)
+        let row = SettingsRow.popup(
+            title,
+            subtitle: String(localized: "Applies to downloads over several connections"),
+            options: options,
+            selected: Self.speedLimits.firstIndex(of: stored) ?? 0
+        ) { index in
+            UserDefaults.standard.set(Self.speedLimits[index], forKey: SegmentGate.speedLimitKey)
+        }
+        return (view: row, terms: [title, "limit", "throttle", "bandwidth", "MB/s"])
+    }
+
+    // MARK: Download manager
+
+    private func sendToRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Send links to a download manager")
+        let row = SettingsRow.toggle(
+            title,
+            subtitle: String(localized: "Adds Send Link to the menu when you right-click a link"),
+            value: Aria2RPC.isEnabled
+        ) { on in
+            UserDefaults.standard.set(on, forKey: Aria2RPC.enabledKey)
+        }
+        return (view: row, terms: [title, "motrix", "aria2", "send link", "download manager"])
+    }
+
+    /// Changing the app drops a typed port: each listens on its own default.
+    private func appRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "App")
+        let apps = Aria2RPC.App.allCases
+        let row = SettingsRow.popup(
+            title,
+            options: apps.map(\.name),
+            selected: apps.firstIndex(of: Aria2RPC.app) ?? 0
+        ) { [weak self] index in
+            UserDefaults.standard.set(apps[index].rawValue, forKey: Aria2RPC.appKey)
+            UserDefaults.standard.removeObject(forKey: Aria2RPC.portKey)
+            self?.refreshPort()
+        }
+        return (view: row, terms: [title, "motrix", "aria2"])
+    }
+
+    private func portRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "Port")
+        let row = SettingsRow.text(title, value: "") { [weak self] text in
+            let port = Int(text.trimmingCharacters(in: .whitespaces))
+            if let port, Aria2RPC.ports.contains(port), port != Aria2RPC.app.defaultPort {
+                UserDefaults.standard.set(port, forKey: Aria2RPC.portKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Aria2RPC.portKey)
+            }
+            self?.refreshPort()
+        }
+        if let field = Self.field(SettingsTextField.self, in: row) { bindPort(field) }
+        return (view: row, terms: [title, "rpc port"])
+    }
+
+    /// Empty while it is the app's default, which the placeholder shows.
+    private func refreshPort() {
+        guard let field = boundPort else { return }
+        let stored = UserDefaults.standard.integer(forKey: Aria2RPC.portKey)
+        field.stringValue = stored == 0 ? "" : String(stored)
+        field.placeholderString = String(Aria2RPC.app.defaultPort)
+    }
+
+    private weak var boundPort: NSTextField?
+
+    private func bindPort(_ field: NSTextField) {
+        boundPort = field
+        refreshPort()
+    }
+
+    /// Written to the Keychain on Return or when the field loses focus. The
+    /// field never shows the stored secret: reading it back is what can make
+    /// the Keychain ask for a password, so the placeholder says one is saved,
+    /// and leaving the field empty keeps it.
+    private func secretRow() -> (view: NSView, terms: [String]) {
+        let title = String(localized: "RPC secret")
+        let saved = String(localized: "Saved in Keychain")
+        weak var field: NSTextField?
+        let row = SettingsRow.text(
+            title,
+            value: "",
+            placeholder: Aria2Secret.exists() ? saved : String(localized: "Required"),
+            isSecure: true
+        ) { secret in
+            guard !secret.isEmpty, Aria2Secret.write(secret) else { return }
+            field?.stringValue = ""
+            field?.placeholderString = saved
+        }
+        field = Self.field(SettingsSecureField.self, in: row)
+        return (view: row, terms: [title, "secret", "token", "password"])
+    }
+
+    private static func field<Field: NSTextField>(_ type: Field.Type, in view: NSView) -> Field? {
+        if let field = view as? Field { return field }
+        return view.subviews.lazy.compactMap { field(type, in: $0) }.first
     }
 }

@@ -39,6 +39,9 @@ enum SettingsDefaults {
         // §3.5 Downloads — `DownloadDestination.folder` / `.autoOpenKey`
         ("downloads.directory", ""),
         ("downloads.autoOpen", false),
+        // `SegmentGate.enabledKey` / `.speedLimitKey`
+        ("downloads.segmented", false),
+        ("downloads.speedLimit", 0),
         // §3.9 Advanced — `WebViewFactory.Key`
         ("advanced.userAgent", WebViewFactory.UserAgentMode.default.rawValue),
         ("advanced.userAgentCustom", ""),

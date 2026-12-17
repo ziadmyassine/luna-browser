@@ -259,6 +259,8 @@ extension AppDelegate {
             return session.canPrint
         case #selector(downloadPDF(_:)):
             return session.canDownloadActivePDF
+        case #selector(downloadLinkedFiles(_:)), #selector(downloadVideo(_:)):
+            return session.canUsePageTools
         default:
             return nil
         }

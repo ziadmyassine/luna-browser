@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-// §10.4's splits, on disk (`v19`). What a split may hold is `Split`'s rule; this file keeps
+// §10.4's splits, on disk (`v20`). What a split may hold is `Split`'s rule; this file keeps
 // the rows in step with the tabs they name.
 
 extension Split: FetchableRecord, PersistableRecord {
@@ -10,7 +10,7 @@ extension Split: FetchableRecord, PersistableRecord {
 
 extension Schema {
 
-    /// `v19` — one row per split. `tabIDs` and `fractions` are JSON, as `bookmarks.folderPath`
+    /// `v20` — one row per split. `tabIDs` and `fractions` are JSON, as `bookmarks.folderPath`
     /// is: a split's panes are only ever read and written whole. Not synced: no CloudKit
     /// record type declares it, and declaring one is a Production deploy. Goes with its Space.
     static func rememberSplits(_ db: Database) throws {

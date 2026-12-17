@@ -94,6 +94,34 @@ final class DownloadDestinationTests: XCTestCase {
         XCTAssertEqual(second.lastPathComponent, "moon 2.zip")
     }
 
+    /// The save panel only asks about the finished file. A name it is given
+    /// that a paused download is still writing to leaves that download's
+    /// bytes alone, and the new one takes Finder's next number.
+    @MainActor
+    func testAChosenNameAPausedDownloadIsWritingToKeepsItsBytes() async throws {
+        let previous = UserDefaults.standard.object(forKey: DownloadDestination.askKey)
+        defer { UserDefaults.standard.set(previous, forKey: DownloadDestination.askKey) }
+        UserDefaults.standard.set(true, forKey: DownloadDestination.askKey)
+        let folder = URL.temporaryDirectory.appending(path: "luna-claim-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chosen = folder.appending(path: "moon.zip", directoryHint: .notDirectory)
+        let partial = DownloadDestination.partial(for: chosen)
+        try Data("half".utf8).write(to: partial)
+        let manager = DownloadManager()
+        let paused = DownloadItem(request: nil, pageURL: nil, filename: "moon.zip", spaceID: nil)
+        paused.willWrite(to: chosen, partial: partial, progress: nil)
+        paused.pause(resumeData: nil)
+        manager.add(paused)
+        let fresh = DownloadItem(request: nil, pageURL: nil, filename: "moon.zip", spaceID: nil)
+
+        let decided = await DownloadDestination.decide("moon.zip") { _, _ in chosen }
+        let destination = manager.claim(try XCTUnwrap(decided), for: fresh)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path(percentEncoded: false)), "the paused download lost its bytes")
+        XCTAssertNotEqual(destination, chosen)
+    }
+
     /// A download link that redirects to another site: WebKit cancels the
     /// download before it has a file and fetches the file as a new one. That
     /// first download leaves no row; a real failure, or one after bytes
@@ -203,5 +231,128 @@ final class DownloadsAnnounceTests: XCTestCase {
     func testTheIconIsReadOnce() {
         let item = DownloadItem(request: nil, pageURL: nil, filename: "report.pdf", spaceID: nil)
         XCTAssertTrue(item.icon === item.icon)
+    }
+}
+
+@MainActor
+final class DownloadsRowTests: XCTestCase {
+
+    /// §15.3's trailing glyph follows the row's state: a live or waiting
+    /// download offers Pause, a paused one Resume, a failed one Retry.
+    func testTheTrailingGlyphPausesAndResumes() {
+        func glyph(_ item: DownloadItem) -> RowGlyphView { DownloadsPanelRowView(item: item).trailingGlyph }
+        let live = DownloadItem(request: URLRequest(url: URL(string: "https://example.com/big.bin")!), pageURL: nil, filename: "big.bin", spaceID: nil)
+        live.willWrite(to: URL(filePath: "/tmp/big.bin"), progress: nil)
+        XCTAssertFalse(glyph(live).isHidden, "a live download offers nothing to press")
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Pause")
+        XCTAssertNotNil(glyph(live).image, "no such symbol")
+
+        live.pause(resumeData: Data([1]))
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Resume")
+        XCTAssertNotNil(glyph(live).image, "no such symbol")
+
+        live.queue(resumeData: Data([1]))
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Pause")
+
+        live.fail(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), resumeData: nil)
+        XCTAssertEqual(glyph(live).accessibilityLabel(), "Retry")
+    }
+
+    /// Pause sits where Show in Finder and Retry sit, so the column does not
+    /// move as a row changes state, and the longest status line stops short
+    /// of it rather than running under it.
+    func testThePauseGlyphHoldsTheSameColumn() throws {
+        let request = URLRequest(url: URL(string: "https://example.com/big.bin")!)
+        let width = Tokens.Metric.downloadsPanel.width
+        func laidOut(_ item: DownloadItem) -> DownloadsPanelRowView {
+            let row = DownloadsPanelRowView(item: item)
+            row.frame = NSRect(x: 0, y: 0, width: width, height: 80)
+            row.layoutSubtreeIfNeeded()
+            row.frame.size.height = row.fittingSize.height
+            row.layoutSubtreeIfNeeded()
+            return row
+        }
+        func glyphFrame(_ row: DownloadsPanelRowView) -> NSRect {
+            row.convert(row.trailingGlyph.bounds, from: row.trailingGlyph)
+        }
+
+        let live = DownloadItem(request: request, pageURL: nil, filename: String(repeating: "statement-", count: 8) + ".pdf", spaceID: nil)
+        let progress = Progress(totalUnitCount: 240_000_000)
+        progress.completedUnitCount = 18_400_000
+        live.willWrite(to: URL(filePath: "/tmp/big.bin"), progress: progress)
+        let liveRow = laidOut(live)
+        let failed = DownloadItem(request: request, pageURL: nil, filename: "big.bin", spaceID: nil)
+        failed.fail(.network, resumeData: nil)
+        let failedRow = laidOut(failed)
+
+        XCTAssertEqual(glyphFrame(liveRow), glyphFrame(failedRow), "the glyph moved between states")
+        XCTAssertEqual(glyphFrame(liveRow).width, Tokens.Metric.rowTrailingChip.width)
+        let texts = liveRow.subviews.flatMap(\.subviews).flatMap(\.subviews).compactMap { $0 as? NSTextField }
+        XCTAssertEqual(texts.count, 2)
+        for text in texts {
+            let frame = liveRow.convert(text.bounds, from: text)
+            XCTAssertLessThanOrEqual(frame.maxX, glyphFrame(liveRow).minX, "\(text.stringValue) runs under the glyph")
+        }
+        XCTAssertTrue(texts.contains { $0.stringValue.hasSuffix("restarts if paused") })
+    }
+}
+
+/// A finished row hands its file to a drag the way Finder would: a file URL
+/// on the pasteboard. A row with nothing on disk has nothing to hand over.
+@MainActor
+final class DownloadsDragTests: XCTestCase {
+
+    private var folder: URL!
+    private var autoOpen: Any?
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appending(path: "luna-drag-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // `finish()` opens a safe file when this is on; a test must not.
+        autoOpen = UserDefaults.standard.object(forKey: DownloadDestination.autoOpenKey)
+        UserDefaults.standard.set(false, forKey: DownloadDestination.autoOpenKey)
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.set(autoOpen, forKey: DownloadDestination.autoOpenKey)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func finished(_ name: String) throws -> (DownloadItem, URL) {
+        let file = folder.appending(path: name)
+        try Data("moon".utf8).write(to: file)
+        let item = DownloadItem(request: nil, pageURL: nil, filename: name, spaceID: nil)
+        item.willWrite(to: file, progress: nil)
+        item.finish()
+        return (item, file)
+    }
+
+    func testAFinishedRowDragsItsFileAsAFileURL() throws {
+        let (item, file) = try finished("statement.pdf")
+        let row = DownloadsPanelRowView(item: item)
+        let dragged = try XCTUnwrap(row.draggingItem(at: .zero), "a finished file on disk must drag")
+
+        let pasteboard = NSPasteboard(name: .init("luna-drag-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        let writer = try XCTUnwrap(dragged.item as? NSPasteboardWriting)
+        XCTAssertTrue(pasteboard.writeObjects([writer]))
+        let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]
+        XCTAssertEqual(urls?.map(\.standardizedFileURL), [file.standardizedFileURL])
+    }
+
+    func testARunningDownloadDoesNotDrag() {
+        let item = DownloadItem(request: nil, pageURL: nil, filename: "big.zip", spaceID: nil)
+        item.willWrite(to: folder.appending(path: "big.zip"), progress: nil)
+        XCTAssertNil(DownloadsPanelRowView(item: item).draggingItem(at: .zero))
+    }
+
+    func testAFileGoneFromDiskDoesNotDrag() throws {
+        let (item, file) = try finished("notes.txt")
+        try FileManager.default.removeItem(at: file)
+        XCTAssertNil(DownloadsPanelRowView(item: item).draggingItem(at: .zero))
     }
 }

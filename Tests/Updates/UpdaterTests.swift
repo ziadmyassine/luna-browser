@@ -64,6 +64,28 @@ final class UpdateReleaseTests: XCTestCase {
         XCTAssertNil(release.notes)
     }
 
+    /// GitHub allows 60 unsigned API reads an hour per network, then answers
+    /// 403 with the counter at 0 and the reset time.
+    func testGitHubsLimitIsToldApartFromBeingUnreachable() throws {
+        func answer(_ status: Int, _ headers: [String: String]) throws -> HTTPURLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: UpdateRelease.feed, statusCode: status, httpVersion: nil, headerFields: headers))
+        }
+        let spent = ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "1797263969"]
+        XCTAssertEqual(UpdateRelease.limitLifts(try answer(403, spent)), Date(timeIntervalSince1970: 1_797_263_969))
+        XCTAssertEqual(UpdateRelease.limitLifts(try answer(429, spent)), Date(timeIntervalSince1970: 1_797_263_969))
+        XCTAssertNil(UpdateRelease.limitLifts(try answer(403, ["x-ratelimit-remaining": "12"])), "a 403 with reads left is not the limit")
+        XCTAssertNil(UpdateRelease.limitLifts(try answer(500, spent)))
+        XCTAssertNil(UpdateRelease.limitLifts(try answer(403, ["x-ratelimit-remaining": "0"])), "no reset time, nothing to tell")
+
+        let lifts = Date(timeIntervalSince1970: 1_797_263_969)
+        let time = lifts.formatted(date: .omitted, time: .shortened)
+        XCTAssertEqual(
+            Updater.couldNotCheck(UpdateRelease.Limited(lifts: lifts)),
+            "GitHub is limiting update checks. Try again after \(time)."
+        )
+        XCTAssertEqual(Updater.couldNotCheck(URLError(.notConnectedToInternet)), "Couldn’t reach GitHub. Luna will try again later.")
+    }
+
     func testReleasesThatCannotBeInstalledAreNotOffered() {
         XCTAssertNil(UpdateRelease.parse(json()), "no checksum")
         XCTAssertNil(UpdateRelease.parse(json(asset: "Luna.dmg", digest: "sha256:\(sha)")), "no zip")
