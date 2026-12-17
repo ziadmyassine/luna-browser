@@ -1253,9 +1253,12 @@ Order: §3.4b's pinned folders → **separator** → `New Tab` row → tabs.
   > there is no Luna setting for it and nothing to check before calling.
 
 #### 3.4a Tab context menu — right-click a row, or a §3.3 tile
-`[Pin] · [Duplicate] · [Copy Link] · [Rename… | Change Icon… | Mute Site] · [Close]`
+`[Pin] · [Duplicate | Split with Current Tab] · [Copy Link] · [Rename… | Change Icon… | Mute Site] · [Close]`
 
-Seven items in five groups, taken from `inspiration/tab-context-menu.png`. A plain `NSMenu`, for the
+Seven items in five groups, taken from `inspiration/tab-context-menu.png`, and an eighth, *Split with
+Current Tab* (§5e), on a tab that can go beside the one showing: another tab of the same Space, not
+a §3.3 tile, and not already in a split with it. It sits beside Duplicate, away from Close: both
+open the page somewhere new. A plain `NSMenu`, for the
 reason §3.2a gives: on macOS 26 that **is** the liquid-glass menu — AppKit draws its own material,
 its own blur, its own submenu chevrons — and a hand-rolled panel would be a worse copy that also had
 to reimplement keyboard navigation, VoiceOver and Reduce Transparency.
@@ -1277,13 +1280,13 @@ to reimplement keyboard navigation, VoiceOver and Reduce Transparency.
 > pulled the eye off the text. 12 sits just under the menu font's cap height, which is where a glyph
 > introduces a label instead of competing with it.
 
-> **The reference has seventeen items and this has seven, and the ten missing are declined rather
-> than deferred.** Split, Chat With This Tab, the three Group commands, Move to Profile, Move to
+> **The reference has seventeen items and this has eight, and the nine missing are declined rather
+> than deferred.** Chat With This Tab, the three Group commands, Move to Profile, Move to
 > Window and both Bookmarks rows are features Luna either does not have or reaches another way, and a
 > menu that lists what an app cannot do teaches the user to stop reading it. *Copy Link as Markdown*
 > becomes plain **Copy Link**, which is the same pasteboard §3.2a's site settings write — copying a link
 > from the row and copying it from the pill must not produce two different answers.
-> **The groups stay even though most now hold one item.** The grouping is what makes seven items
+> **The groups stay even though most hold one or two items.** The grouping is what makes eight items
 > scannable at a glance: the one that files the tab away, the one that copies it, the three that
 > change what it *is*, the one that ends it.
 
@@ -2645,6 +2648,71 @@ something happened, over the page, is one of these — never a panel, chip or ba
 - **The find pasteboard.** The query is written to the Mac's shared find pasteboard, so `⌘G` in
   another app finds the same words; a private window reads it and never writes it.
 
+## 5e. Split view — two tabs in one window (§10)
+
+Two tabs on one page, each still a real tab with its own row in the store and its own history.
+The plan and the decisions behind it are `docs/SPLIT-VIEW-PLAN.md`; the code is `Luna/UI/Split/`
+and `Luna/UI/Sidebar/SidebarSplitRow*.swift`.
+
+- **Ways in.** Drag a sidebar tab onto the page; ⌥-click a tab row; the tab menu's *Split with
+  Current Tab* (§3.4a); ⌥-click a link. Each puts the new tab beside the one showing and focuses it.
+  ⌥-click on a link in a split loads the link in the other pane instead of making a new tab.
+- **Focus is `activeTabID`.** The focused pane is the window's selected tab, so find, zoom, ⌘L and
+  Luna Control follow it with no code of their own. A click anywhere in a pane focuses it (a local
+  event monitor, since the page takes the click); scrolling the other pane does not.
+- **Focus cue.** The focused pane's address is at `Text.primary` and the other's at `Text.secondary`.
+  The focused pane also wears a `Line.border` hairline ring, cross-faded on `Motion.controlHover`.
+  In the sidebar the selection pill covers the whole split row and only the focused half takes the
+  selected row's bright title.
+
+### 5e.1 Pane bar — 52 pt, one per pane
+
+`PaneBar`, `Metric.pageBar` (52 pt) tall, over its own pane's page. It is §3.2b's page bar cut down
+to one pane and built from the same parts: `NavCluster` (back, and forward when there is somewhere
+to go), the `URLPillView` with reload or stop and §3.2c's load line, and a two-button
+`SidebarActionCapsule` with Swap Panes and Close Pane. History sits at `pageBarInset` on the leading
+side, the capsule at `pageBarInset` on the trailing side, and the pill between them, at most
+`pageBarPillWidth` and centred where it fits.
+
+- Each bar reads its own pane's tab, not `activeTabID`, and acts on that tab. A press anywhere on
+  the bar focuses its pane first, so a click on the address hands it to §9.1 for that pane's tab.
+- The pill's site settings glyph is hidden: its pop-out acts on the active tab and has no anchor
+  on this bar yet.
+- *Swap Panes* reverses the panes, each keeping its width. *Close Pane* closes that pane's tab; the
+  other becomes an ordinary tab.
+- **The window's own address hides during a split.** The sidebar's URL pill and §3.2b's page bar go
+  away while a split is selected, the window's load line stays off, and ⌘L opens the focused pane's
+  bar. Both would otherwise repeat the focused pane's address and load.
+
+### 5e.2 Divider
+
+A `Metric.hairline` (1 pt) `Line.hairline` line between the panes, with an invisible grab strip
+`resizeHandleHitWidth` (8 pt) wide centred on it, as §3.7's handle. Dragging resizes live and saves
+the new widths when the mouse comes up. A double-click evens the panes out on `Motion.splitDividerSnap`
+(0.12 s). A pane keeps at least 320 pt where the window has room for two of them
+(`SplitContentView.minimumPaneLength`); with less, the divider does not move. The 320 is not yet
+measured against the pane bar's narrowest legible width.
+
+### 5e.3 Dropping a tab on the page
+
+The page's outer thirds are four drop zones: left and right put the panes side by side, top and
+bottom stack them, and the dropped tab takes that side. The middle third splits nothing. A corner
+goes to the nearer edge as a fraction of the page's width or height, and a dead-even corner goes to
+the side. The placeholder is the half of the page the new pane will take, drawn as §6.6's dashed
+drop box inset by `rowInset`. It shows only after the pointer rests in one zone for
+`Motion.hoverPeekDelay` (0.10 s), and a zone change hides it and restarts the wait, so a tab passing
+over the page on its way to its own window draws nothing. No zone is offered over a page that is
+already a split, or for a tab that cannot go beside the one showing (a §3.3 tile, or another Space).
+
+### 5e.4 Sidebar row
+
+A split is one row in §3.4's list, cut into equal segments, one per pane, with a hairline at the
+cut. Each segment is a tab row's favicon and title, with its own loading and unread state; the
+trailing chips and the site settings glyph belong to a whole row and are left off. A press on a
+segment focuses that pane. The hover pill stands on one segment. The row does not swell, as no list
+row does. Its right-click menu is Separate, Swap Panes, Move to Space and Close All. A split comes
+back after a relaunch with its widths and axis.
+
 ## 6. Motion
 
 Nothing exceeds **0.35 s** except the cases marked, which are not discrete transitions: §7's
@@ -2855,7 +2923,7 @@ Total in the clip: **~2.3 s**, which is a gesture-driven mobile interaction.
 
 ## 9. Out of scope here
 
-Peek (§13), split view (§10), Boosts (§18.7), reader mode (§18.3), extensions (§16, v2), AI surfaces
+Peek (§13), Boosts (§18.7), reader mode (§18.3), extensions (§16, v2), AI surfaces
 (§25.6) and the import screen (§30.17). Each gets its own pass.
 
 §30.19's New Tab page is not on that list any more: it is gone. Every way into it already
