@@ -122,14 +122,14 @@ as two rows), and ⌘W, which closes the focused pane only.
 
 Estimates assume agent work plus the usual tests.
 
-| # | Ships | Size |
-|---|---|---|
-| 1 | `Split` model, migration v19 and store, with BrowserKit tests. Hibernation keep set. | ~half a day |
-| 2 | `SplitContentView` with 2 panes side by side, focus that follows clicks, divider resize. Reached by the tab menu item only. | ~1 day |
-| 3 | `PaneBar` for each pane: nav, URL field, reload, its own load line, Swap and Close. The window's URL field hides during a split. | ~1 day |
-| 4 | Sidebar split row, drag onto the page, ⌥-click tab and link, Separate. | ~1 day |
-| 5 | Relaunch restore, Spaces and multi-window tests, Luna Control ("in split" in `tabs_list`), UI-SPEC and TabMenu updated, CHANGELOG. | ~half a day |
-| 6 | Up to 4 panes, vertical and grid layouts, the #180 handle, "Link panes" (Edge's link toggle). | ~1–1.5 days |
+| # | Ships | Size | Status |
+|---|---|---|---|
+| 1 | `Split` model, migration v19 and store, with BrowserKit tests. Hibernation keep set. | ~half a day | Done |
+| 2 | `SplitContentView` with 2 panes side by side, focus that follows clicks, divider resize. Reached by the tab menu item only. | ~1 day | Done |
+| 3 | `PaneBar` for each pane: nav, URL field, reload, its own load line, Swap and Close. The window's URL field hides during a split. | ~1 day | Done |
+| 4 | Sidebar split row, drag onto the page, ⌥-click tab and link, Separate. | ~1 day | Done |
+| 5 | Relaunch restore, Spaces and multi-window tests, Luna Control ("in split" in `tabs_list`), UI-SPEC and TabMenu updated, CHANGELOG. | ~half a day | Done |
+| 6 | Up to 4 panes, vertical and grid layouts, the #180 handle, "Link panes" (Edge's link toggle). | ~1–1.5 days | |
 
 Phases 1–5 close #65, #66, #67 and #68 (about 4 days). Phase 6 closes #64 and #180.
 

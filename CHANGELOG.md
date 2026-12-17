@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-17
+
+- **Split view** (§10): two tabs side by side in one window. Drag a tab from the sidebar onto the page, choose Split with Current Tab in a tab's menu, or ⌥-click a link. Each pane has its own bar with back, the address, reload, Swap and Close. The split is one row in the sidebar, and it comes back after you quit and reopen Luna.
+
 ## 0.4.7 — 2026-12-14
 
 ### 2026-12-14

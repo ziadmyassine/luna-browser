@@ -6,7 +6,10 @@ extension ControlTools {
     static let tabs: [JSONValue] = [
         tool("tabs_list", """
         List the tabs open in Luna, in every Space: id, title, URL, and whether each one is in your folder. \
-        The user's own tabs are listed too; you may read and act on them.
+        The user's own tabs are listed too; you may read and act on them. \
+        A tab shown side by side with another is marked (split with [n]), n being the other tab's id, \
+        and the pane that has focus adds \", focused\". Before you have used a tab, a call without a tabId \
+        acts on the focused pane.
         """),
         tool("tab_open", """
         Open a new tab, in your own folder in the sidebar. It opens in the background and does not take \
