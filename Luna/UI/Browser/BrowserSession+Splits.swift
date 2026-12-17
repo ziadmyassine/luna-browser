@@ -53,11 +53,7 @@ extension BrowserSession {
     func makeSplit(with tabID: UUID, beside other: UUID) -> Split? {
         guard let tab = list.tab(tabID), let left = list.tab(other), tab.spaceID == left.spaceID,
               let split = Split(spaceID: tab.spaceID, tabIDs: [other, tabID]) else { return nil }
-        for existing in splits where existing.tabIDs.contains(where: split.contains) {
-            replace(existing, with: existing.yielding(to: split))
-        }
-        splits.append(split)
-        enqueue { store in try? await store.upsert(split) }
+        place(split)
         activateTab(tabID)
         return split
     }
@@ -110,16 +106,17 @@ extension BrowserSession {
         guard let split = splits.first(where: { $0.id == splitID }), split.spaceID != spaceID,
               space(spaceID) != nil else { return }
         undoManager.beginUndoGrouping()
+        registerSplitStep(split, then: nil)
         for id in split.tabIDs { moveTab(id, toSpace: spaceID) }
-        undoManager.endUndoGrouping()
-        undoManager.setActionName(String(localized: "Move Split"))
         var moved = split
         moved.spaceID = spaceID
-        guard split.tabIDs.allSatisfy({ list.tab($0)?.spaceID == spaceID }), let kept = moved.normalised() else { return }
-        splits.removeAll { $0.id == splitID }
-        splits.append(kept)
-        enqueue { store in try? await store.upsert(kept) }
-        notifyChange()
+        if split.tabIDs.allSatisfy({ list.tab($0)?.spaceID == spaceID }), let kept = moved.normalised() {
+            place(kept)
+            registerSplitStep(nil, then: kept)
+            notifyChange()
+        }
+        undoManager.endUndoGrouping()
+        undoManager.setActionName(String(localized: "Move Split"))
     }
 
     /// The menu on a split's sidebar row (§10.3), bound to that split.
@@ -131,7 +128,11 @@ extension BrowserSession {
             swap: { [weak self] in self?.swapPanes(of: splitID) },
             closeAll: { [weak self] in
                 guard let self, let current = splits.first(where: { $0.id == splitID }) else { return }
+                undoManager.beginUndoGrouping()
+                registerSplitStep(current, then: nil)
                 closeTabs(current.tabIDs, named: String(localized: "Close Split"))
+                undoManager.endUndoGrouping()
+                undoManager.setActionName(String(localized: "Close Split"))
             },
             spaces: elsewhere.map { space in
                 (space, { [weak self] in self?.moveSplit(splitID, toSpace: space.id) })
@@ -194,6 +195,33 @@ extension BrowserSession {
         let others = split.tabIDs.filter { $0 != tabID }
         replace(split, with: split.removing(tabID))
         return others[min(index, others.count - 1)]
+    }
+
+    /// Puts `split` in the session and the store, taking its tabs out of any other split.
+    private func place(_ split: Split) {
+        for existing in splits where existing.id != split.id && existing.tabIDs.contains(where: split.contains) {
+            replace(existing, with: existing.yielding(to: split))
+        }
+        splits.removeAll { $0.id == split.id }
+        splits.append(split)
+        enqueue { store in try? await store.upsert(split) }
+    }
+
+    /// One step of a split's undo, registered either side of the tab moves a gesture makes.
+    /// The tabs' own undo puts each one back but cannot know they were a split, so this
+    /// puts `now` back once they are there, and leaves the other list a step that puts
+    /// `later` back. Registered as (original, nil) before the moves and (nil, result) after
+    /// them, ⌘Z ends on the split as it was and ⇧⌘Z on it as it became, however often.
+    private func registerSplitStep(_ now: Split?, then later: Split?) {
+        undoManager.registerUndo(withTarget: self) { session in
+            MainActor.assumeIsolated {
+                if let now, now.tabIDs.allSatisfy({ session.list.tab($0)?.spaceID == now.spaceID }) {
+                    session.place(now)
+                    session.notifyChange()
+                }
+                session.registerSplitStep(later, then: now)
+            }
+        }
     }
 
     /// Swaps `old` for `new` in memory and in the store; nil dissolves it.
