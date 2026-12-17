@@ -152,7 +152,7 @@ struct AutoArchiveTests {
     func activeAndAlreadyArchivedAreSkipped() {
         let active = tab(.today, hoursIdle: 99)
         let gone = tab(.today, hoursIdle: 99, archivedAt: now)
-        #expect(AutoArchive.idleTabs([active, gone], now: now, hours: 12, excluding: active.id).isEmpty)
+        #expect(AutoArchive.idleTabs([active, gone], now: now, hours: 12, excluding: [active.id]).isEmpty)
     }
 
     /// The shelf is itself `luna://history`, so without this exemption glancing

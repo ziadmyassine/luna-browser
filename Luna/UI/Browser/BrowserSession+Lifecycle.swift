@@ -234,7 +234,7 @@ final class TabLifecycle {
             session.allTabs(includeArchived: false),
             now: now,
             hours: Self.autoArchiveHours,
-            excluding: session.activeTabID,
+            excluding: session.visibleTabIDs,
             activity: activity
         )
         guard !doomed.isEmpty else { return }
