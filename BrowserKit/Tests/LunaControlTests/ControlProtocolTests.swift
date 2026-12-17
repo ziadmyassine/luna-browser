@@ -74,6 +74,15 @@ struct ControlProtocolTests {
         }
     }
 
+    /// The notes `ControlService.listTabs` writes beside a split's tabs are
+    /// only useful to a model that was told what they mean.
+    @Test func tabsListSaysHowItMarksASplit() {
+        let tabsList = ControlTools.all.first { $0["name"]?.string == "tabs_list" }
+        let description = tabsList?["description"]?.string ?? ""
+        #expect(description.contains("(split with [n])"))
+        #expect(description.contains("focused"))
+    }
+
     @Test func toolsCallDispatchesTheDecodedCallWithTheClient() async {
         let calls = Calls()
         let session = session(calls)

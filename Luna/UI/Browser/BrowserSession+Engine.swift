@@ -235,6 +235,10 @@ extension BrowserSession: TabControllerDelegate {
         adoptPopup(from: controller.id, url: url, configuration: nil, inBackground: inBackground)
     }
 
+    func tabController(_ controller: TabController, wantsToOpenBeside url: URL) -> Bool {
+        openBeside(url, from: controller.id)
+    }
+
     func tabController(_ controller: TabController, didStartDownload download: WKDownload) {
         guard let onDownload else {
             // WebKit asks for a destination immediately and `WKDownload.delegate`

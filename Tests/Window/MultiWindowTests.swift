@@ -118,6 +118,22 @@ final class MultiWindowTests: XCTestCase {
         XCTAssertNotEqual(session.activeTabID(inWindow: first), tabs.0)
     }
 
+    /// A window behind the front one is still on screen, so its page is one the
+    /// hibernation sweep must keep (§19.2). A closed window shows nothing.
+    func testEveryWindowsSelectionIsVisible() async throws {
+        let session = try await session()
+        let (first, second) = try twoWindows(on: session)
+        let tabs = try twoTabs(in: session)
+        session.activateTab(tabs.0, inWindow: first)
+        session.activateTab(tabs.1, inWindow: second)
+        session.setKeyWindow(first)
+
+        XCTAssertEqual(session.visibleTabIDs, [tabs.0, tabs.1])
+
+        session.closeWindow(second)
+        XCTAssertEqual(session.visibleTabIDs, [tabs.0])
+    }
+
     /// A window that has gone takes its place with it, and hands the front on
     /// rather than leaving the session pointing at nothing.
     func testAClosedWindowIsForgotten() async throws {

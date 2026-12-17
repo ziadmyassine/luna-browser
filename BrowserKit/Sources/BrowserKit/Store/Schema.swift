@@ -83,6 +83,7 @@ enum Schema {
         migrator.registerMigration("v17", migrate: addTheTriggersSinceV12)
         migrator.registerMigration("v18", migrate: rememberTheBookmarksTree)
         migrator.registerMigration("v19", migrate: rememberUnfinishedDownloads)
+        migrator.registerMigration("v20", migrate: rememberSplits)
         return migrator
     }
 

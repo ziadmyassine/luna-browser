@@ -38,14 +38,15 @@ public enum AutoArchive {
     ///
     /// Exempt: pinned and Essentials (`.pinned`, `.essential` — §6.3 calls
     /// the latter Favorites), anything already archived, Luna's own pages (see
-    /// `isWorthArchiving`), and the tab the user is looking at, however long ago
-    /// it was last marked active. Also anything in `activity` that
+    /// `isWorthArchiving`), and every tab on screen in any window, however long
+    /// ago it was last marked active: a window behind the front one, and each pane
+    /// of a split, is still being looked at. Also anything in `activity` that
     /// `TabActivity.mustStayOpen` says to keep — the rule hibernation uses.
     public static func idleTabs(
         _ tabs: [Tab],
         now: Date,
         hours: Double,
-        excluding activeID: UUID? = nil,
+        excluding visible: Set<UUID> = [],
         activity: [TabActivity] = []
     ) -> [UUID] {
         guard hours > 0 else { return [] }  // "never"
@@ -53,7 +54,7 @@ public enum AutoArchive {
         let kept = Set(activity.filter(\.mustStayOpen).map(\.id))
         return tabs
             .filter { $0.kind == .today && $0.archivedAt == nil }
-            .filter { $0.id != activeID && !kept.contains($0.id) && $0.lastActiveAt <= cutoff }
+            .filter { !visible.contains($0.id) && !kept.contains($0.id) && $0.lastActiveAt <= cutoff }
             .filter(isWorthArchiving)
             .map(\.id)
     }

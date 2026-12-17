@@ -66,6 +66,15 @@ final class TabListController: NSObject {
     /// Tabs shown under their folded folder — `BrowserSession.folderPeeks`.
     /// Set before `show`, which rebuilds with it.
     var peekingTabIDs: Set<UUID> = []
+    /// §10's splits in this list, each as its tabs in pane order —
+    /// `SidebarList.init(splits:)`. Set before `show`, like `peekingTabIDs`.
+    var splitPanes: [[UUID]] = []
+    /// A split row's pane was pressed: that pane's tab, which focuses it.
+    var onSelectPane: ((UUID) -> Void)?
+    /// ⌥-click on a row: that tab beside the one on screen (§10.2).
+    var onSplitWithCurrent: ((UUID) -> Void)?
+    /// The menu on a split's row, bound to the split holding that tab.
+    var splitMenuActions: ((UUID) -> SplitMenu.Actions?)?
     /// False in a §5.6 private window — see `BrowserSession.allowsPinning`.
     /// §3.4b's kept tier is then not a place a drop can land, so the rule stays
     /// away even under a lift.
@@ -131,6 +140,9 @@ final class TabListController: NSObject {
     /// is what decides whether a row draws its close chip or its speaker.
     private(set) var hoveredRow: Int?
     var activeTabID: UUID?
+    /// The tab on screen before the last press selected another — what §10.2's
+    /// drop on the page puts the pressed one beside (`TabTearOff.Request.beside`).
+    var tabBeforePress: UUID?
     var isApplyingSelection = false
     /// A press landed on a tab row. `SidebarTabDragController` runs the rest
     /// of the gesture from here — see `SidebarTabDrag.swift` for why the list
@@ -266,7 +278,8 @@ final class TabListController: NSObject {
             revealingSaved: isRevealingSaved,
             pinning: allowsPinning,
             peeking: peekingTabIDs,
-            carrying: carriedIDs
+            carrying: carriedIDs,
+            splits: splitPanes
         )
         let diff = next.rows.difference(from: list.rows)
         list = next
@@ -306,29 +319,6 @@ final class TabListController: NSObject {
         table.reloadData()
         table.needsLayout = true
         movePills()
-    }
-
-    /// One tab's live state changed — title, loading, audio (§4.3). Only that
-    /// row is touched, so a busy page does not redraw the list.
-    func update(_ id: UUID, state: TabState) {
-        liveStates[id] = state
-        guard let row = list.row(of: id), let view = table.view(atColumn: 0, row: row, makeIfNecessary: false) else {
-            return
-        }
-        (view as? SidebarRowView)?.configure(content(for: row))
-    }
-
-    private func refreshVisibleRows(movingPills animated: Bool = true) {
-        let visible = table.rows(in: table.visibleRect)
-        for row in visible.lowerBound ..< visible.upperBound {
-            guard let view = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarRowView else {
-                continue
-            }
-            view.configure(content(for: row))
-            view.isSelected = row == table.selectedRow
-            view.isHovered = row == hoveredRow
-        }
-        movePills(animated: animated)
     }
 
     // MARK: - Selection and hover
@@ -374,6 +364,10 @@ final class TabListController: NSObject {
         table.window?.makeFirstResponder(table)
         switch list[row] {
         case let .tab(id):
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .option, list.panes(at: row) == nil {
+                onSplitWithCurrent?(id)
+                return
+            }
             guard !mark(id, for: event) else { return }
             press(tab: id, row: row, event: event)
         case let .group(id):
@@ -444,8 +438,9 @@ final class TabListController: NSObject {
         hoverPill.needsDisplay = true
         let visible = table.rows(in: table.visibleRect)
         for row in visible.lowerBound ..< visible.upperBound {
-            (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarRowView)?
-                .accessibilityDisplayOptionsChanged()
+            let view = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+            (view as? SidebarRowView)?.accessibilityDisplayOptionsChanged()
+            (view as? SidebarSplitRow)?.accessibilityDisplayOptionsChanged()
         }
     }
 }

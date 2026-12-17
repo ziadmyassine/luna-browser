@@ -52,11 +52,13 @@ final class TabTearOff: NSObject {
     nonisolated private let link: String
     nonisolated private let name: String
     private let ended: (Landing, NSPoint) -> Void
+    private let moved: ((NSPoint) -> Void)?
 
-    private init(tab: Tab, title: String, ended: @escaping (Landing, NSPoint) -> Void) {
+    private init(tab: Tab, title: String, moved: ((NSPoint) -> Void)?, ended: @escaping (Landing, NSPoint) -> Void) {
         tabID = tab.id
         link = tab.url.absoluteString
         name = title
+        self.moved = moved
         self.ended = ended
     }
 
@@ -76,6 +78,10 @@ final class TabTearOff: NSObject {
         let press: NSPoint
         /// The drag event that crossed the threshold.
         let event: NSEvent
+        /// The tab the window showed before the press selected this one: what
+        /// a drop on the page's edge puts it beside (§10.2). Nil when there was
+        /// none, or the press was on the tab already showing.
+        var beside: UUID?
     }
 
     // MARK: - The threshold
@@ -108,10 +114,13 @@ final class TabTearOff: NSObject {
 
     /// Hands the tab to AppKit's drag, standing where the request says. AppKit
     /// takes the drag over once the press that started it returns.
+    /// - Parameter moved: the screen point, as the drag moves.
     /// - Parameter ended: where it came down, and the screen point it was let
     ///   go at.
-    static func begin(_ tab: Tab, as request: Request, ended: @escaping (Landing, NSPoint) -> Void) {
-        let source = TabTearOff(tab: tab, title: request.content.title, ended: ended)
+    static func begin(
+        _ tab: Tab, as request: Request, moved: ((NSPoint) -> Void)? = nil, ended: @escaping (Landing, NSPoint) -> Void
+    ) {
+        let source = TabTearOff(tab: tab, title: request.content.title, moved: moved, ended: ended)
         let item = NSDraggingItem(pasteboardWriter: source.pasteboardItem())
         let image = dragImage(request.content, size: request.frame.size, in: request.view.effectiveAppearance)
         item.setDraggingFrame(request.frame, contents: image)
@@ -226,6 +235,10 @@ extension TabTearOff: NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         guard context == .outsideApplication, !Self.isDesktop(at: NSEvent.mouseLocation) else { return [] }
         return [.copy, .link, .generic]
+    }
+
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        moved?(screenPoint)
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
