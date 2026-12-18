@@ -28,9 +28,16 @@ final class SidebarIcons {
 
     let service: FaviconService
     private var cache: [String: NSImage] = [:]
+    /// The cache's hosts, least recently drawn first.
+    private var recency: [String] = []
     /// The service's `revision` the cache was built at. A site's icon refreshed
     /// (§4.7) empties the cache, so every row draws the new one once.
     private var revision = 0
+
+    /// Hosts kept decoded, least recently drawn dropped first. Every site the
+    /// sidebar ever drew stayed decoded for the life of the app without one.
+    /// A row redrawn after eviction asks `FaviconService` for its bytes again.
+    static let limit = 256
 
     init(service: FaviconService) {
         self.service = service
@@ -46,14 +53,31 @@ final class SidebarIcons {
         guard let host = url?.host(percentEncoded: false), !host.isEmpty else { return nil }
         if revision != service.revision {
             cache.removeAll()
+            recency.removeAll()
             revision = service.revision
         }
-        if let cached = cache[host] { return cached }
+        if let cached = cache[host] {
+            touch(host)
+            return cached
+        }
         guard let png = service.favicon(forHost: host),
               let image = NSImage(data: png)
         else { return nil }
         image.isTemplate = false
         cache[host] = image
+        touch(host)
+        while recency.count > Self.limit {
+            cache.removeValue(forKey: recency.removeFirst())
+        }
         return image
+    }
+
+    /// Test seams.
+    var cachedCount: Int { cache.count }
+    func isCached(_ host: String) -> Bool { cache[host] != nil }
+
+    private func touch(_ host: String) {
+        recency.removeAll { $0 == host }
+        recency.append(host)
     }
 }
