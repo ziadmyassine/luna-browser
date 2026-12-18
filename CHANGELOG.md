@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-18
+
+- **No more crash when a password manager's app quits**: an extension talking to an app on this Mac (1Password, Bitwarden) could crash Luna if it sent a message just after the app had quit or been stopped. The extension now sees the connection close, as in Chrome.
+
 ### 2026-12-14
 
 - **Send a link to Motrix or aria2**: turn on Settings › General › Download manager, pick Motrix or aria2, and paste the app's RPC secret (in Motrix: Settings › Advanced). Right-click a link and choose Send Link to Motrix: the app downloads it with the cookies of the Space you are in, and a toast says it was sent, or that the app isn't running. Luna only talks to the app on this Mac and sends nothing without the secret. A link that redirects is followed first, so the app gets the final address and only that site's cookies. Not offered in private windows.
