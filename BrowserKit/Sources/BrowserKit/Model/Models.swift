@@ -181,6 +181,13 @@ public struct Tab: Identifiable, Sendable, Hashable, Codable {
     /// are archived by the first press.
     public var isDormant: Bool
 
+    /// The end of a keep-awake the user set on this tab (schema `v20`), with
+    /// `Date.distantFuture` for one without an end. Read and written through
+    /// `keepAwake`; one nullable column rather than a kind and a date that
+    /// could disagree. This Mac's only: it is about this Mac's memory, so sync
+    /// neither sends nor overwrites it.
+    public var keepAwakeUntil: Date?
+
     public init(
         id: UUID = UUID(),
         spaceID: UUID,
@@ -200,7 +207,8 @@ public struct Tab: Identifiable, Sendable, Hashable, Codable {
         customTitle: String? = nil,
         customSymbolName: String? = nil,
         groupID: UUID? = nil,
-        isDormant: Bool = false
+        isDormant: Bool = false,
+        keepAwake: KeepAwake? = nil
     ) {
         self.id = id
         self.spaceID = spaceID
@@ -221,10 +229,40 @@ public struct Tab: Identifiable, Sendable, Hashable, Codable {
         self.customSymbolName = customSymbolName
         self.groupID = groupID
         self.isDormant = isDormant
+        self.keepAwake = keepAwake
+    }
+}
+
+/// A tab the user asked to keep awake: exempt from hibernation, except under
+/// critical memory pressure (`HibernationPolicy.keepAlive`).
+public enum KeepAwake: Sendable, Hashable {
+    case always
+    case until(Date)
+
+    /// Whether it still applies at `date`.
+    public func holds(at date: Date) -> Bool {
+        switch self {
+        case .always: true
+        case let .until(end): end > date
+        }
     }
 }
 
 public extension Tab {
+
+    var keepAwake: KeepAwake? {
+        get {
+            guard let keepAwakeUntil else { return nil }
+            return keepAwakeUntil == .distantFuture ? .always : .until(keepAwakeUntil)
+        }
+        set {
+            switch newValue {
+            case .always: keepAwakeUntil = .distantFuture
+            case let .until(end): keepAwakeUntil = end
+            case nil: keepAwakeUntil = nil
+            }
+        }
+    }
 
     /// What a list should call this tab: the name the user gave it, else the page's own (§3.4a).
     ///

@@ -63,22 +63,31 @@ extension BrowserSession {
             groupID: group.id
         )
         persistAll(list.insert(Self.keepingWhatItIsFor(tab, wasKept: false)))
-        ensureController(for: tab).activate()
+        wakeWithinBudget(tab)
         notifyChange()
         return tab.id
     }
 
     /// The tab's controller with a live web view, waking it if §19.2 put it to
     /// sleep. Marks it used now, which is what keeps the lifecycle sweep off a
-    /// tab an agent is working in; it is not promoted, so the user's own
-    /// recent tabs keep their places in the live budget.
+    /// tab an agent is working in.
     func wakeForControl(_ id: UUID) -> TabController? {
         guard var tab = list.tab(id) else { return nil }
         tab.lastActiveAt = Date()
         tab.isDormant = false
         write(tab)
+        return wakeWithinBudget(tab)
+    }
+
+    /// `activateTab`'s wake without the selection: an agent's tab is counted
+    /// in the live budget like one the user chose, so a busy agent puts the
+    /// oldest idle tabs to sleep rather than adding web views past the budget.
+    @discardableResult
+    private func wakeWithinBudget(_ tab: Tab) -> TabController {
         let controller = ensureController(for: tab)
         controller.activate()
+        promote(tab.id)
+        enforceLiveTabBudget()
         return controller
     }
 

@@ -47,6 +47,16 @@ extension BrowserSession {
         sweepOrphanedProfileStores()
         clearUnreadFromBeforeTheRule()
     }
+
+    /// Keeps the tab awake, for good or until a time, or (nil) lets §19.2
+    /// have it again. Not on the undo stack. Its sleep time, for showing
+    /// beside it: `TabLifecycle.expectedSleep(of:in:)`.
+    func setKeepAwake(_ keepAwake: KeepAwake?, tab id: UUID) {
+        guard var tab = list.tab(id), tab.keepAwake != keepAwake else { return }
+        tab.keepAwake = keepAwake
+        write(tab)
+        notifyChange()
+    }
 }
 
 /// The lifecycle pass. One per session.
@@ -80,6 +90,20 @@ final class TabLifecycle {
         installed[ObjectIdentifier(session)]?.hasUnsavedInput(id) ?? false
     }
 
+    /// What the memory-pressure source calls with each event: picks the
+    /// profile the ordinary sweep runs from now on, and on a warning or a
+    /// critical event sweeps at once. Called directly by tests.
+    static func memoryPressureChanged(_ pressure: MemoryPressure, in session: BrowserSession) {
+        installed[ObjectIdentifier(session)]?.pressureChanged(pressure)
+    }
+
+    /// When the tab will go to sleep if nothing changes, for the sidebar to
+    /// show: nil for a cold tab, and for one that will not
+    /// (`HibernationPolicy.expectedSleep`). Nil before the pass is installed.
+    static func expectedSleep(of id: UUID, in session: BrowserSession, now: Date = Date()) -> Date? {
+        installed[ObjectIdentifier(session)]?.expectedSleep(of: id, now: now)
+    }
+
     static func install(in session: BrowserSession) {
         let key = ObjectIdentifier(session)
         guard installed[key] == nil else { return }
@@ -105,7 +129,9 @@ final class TabLifecycle {
     }
 
     private weak var session: BrowserSession?
-    private let policy = HibernationPolicy(liveBudget: BrowserSession.liveTabBudget)
+    /// The last pressure event's level, which picks the profile.
+    private var pressure = MemoryPressure.normal
+    private var policy: HibernationPolicy { .profile(after: pressure) }
     private let snapshots: SnapshotStore
     private var timer: Timer?
     private var pressureSource: (any DispatchSourceMemoryPressure)?
@@ -142,13 +168,14 @@ final class TabLifecycle {
         timer.tolerance = 30
         self.timer = timer
 
-        // §19.2: under pressure, do not wait for the idle threshold.
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        // §19.2: under pressure, do not wait for the idle threshold. `.normal`
+        // is in the mask only to hear that the pressure has passed.
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                let critical = source.data.contains(.critical)
-                self.sweep(pressure: critical ? .critical : .warning, skipSnapshots: critical)
+                let event = source.data
+                let level: MemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
+                self?.pressureChanged(level)
             }
         }
         source.resume()
@@ -156,6 +183,17 @@ final class TabLifecycle {
     }
 
     // MARK: - The sweep
+
+    private func pressureChanged(_ level: MemoryPressure) {
+        pressure = level
+        guard level != .normal else { return }
+        sweep(pressure: level, skipSnapshots: level == .critical)
+    }
+
+    private func expectedSleep(of id: UUID, now: Date) -> Date? {
+        guard let session, let tab = liveActivity().first(where: { $0.id == id }) else { return nil }
+        return policy.expectedSleep(of: tab, mru: session.recentTabs, activeID: session.activeTabID, now: now)
+    }
 
     func sweep(pressure: MemoryPressure, skipSnapshots: Bool = false) {
         guard let session else { return }
@@ -197,7 +235,8 @@ final class TabLifecycle {
                 lastActiveAt: max(tab.lastActiveAt, leftAt[id] ?? .distantPast),
                 isAudible: controller.state.isPlayingAudio,
                 hasUnsavedInput: dirtyTabIDs.contains(id),
-                holdsNowPlaying: session.nowPlayingTabID == id
+                holdsNowPlaying: session.nowPlayingTabID == id,
+                keepAwake: tab.keepAwake
             )
         }
     }
@@ -208,12 +247,18 @@ final class TabLifecycle {
         installed[ObjectIdentifier(session)]?.liveActivity() ?? []
     }
 
+    /// Drops the controller as well as the web view, so a cold tab costs what
+    /// it does after a relaunch: its `Tab` row. Everything a wake needs is off
+    /// the controller by then — the blob goes to the row in
+    /// `discardController`, the mute is `mutedTabIDs`, and `ensureController`
+    /// restores both. Reader mode, the Markdown view and the top colour are
+    /// lost, as they are across a relaunch.
     private func hibernate(_ id: UUID) {
-        guard let session, let controller = session.controller(for: id) else { return }
+        // The snapshot's completion can land after the tab was chosen again.
+        guard let session, session.activeTabID != id, session.controller(for: id) != nil else { return }
         // `hibernate()` closes media presentations itself — without that a
         // hibernated tab leaves an orphan Picture-in-Picture window (§19.3).
-        controller.hibernate()
-        session.cacheSession(of: controller)
+        session.discardController(id)
         dirtyTabIDs.remove(id)
         leftAt[id] = nil
     }

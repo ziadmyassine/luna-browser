@@ -83,6 +83,7 @@ enum Schema {
         migrator.registerMigration("v17", migrate: addTheTriggersSinceV12)
         migrator.registerMigration("v18", migrate: rememberTheBookmarksTree)
         migrator.registerMigration("v19", migrate: rememberUnfinishedDownloads)
+        migrator.registerMigration("v20", migrate: letTheUserKeepATabAwake)
         return migrator
     }
 
@@ -178,6 +179,16 @@ enum Schema {
         INSERT INTO spaces_v7 (id, name, symbolName, gradient, dataStoreIdentifier, imageData, "order")
         SELECT id, name, symbolName, gradient, dataStoreIdentifier, imageData, "order" FROM spaces
         """
+    }
+
+    /// `v20` — a tab can be kept awake (`Tab.keepAwakeUntil`). Nullable, no
+    /// backfill: no tab was kept awake before there was a way to ask. Not in
+    /// `SyncSQL`'s synced columns, so its triggers never fire on it.
+    ///
+    /// Idempotent on the live schema, like every migration here.
+    static func letTheUserKeepATabAwake(_ db: Database) throws {
+        guard !(try db.columns(in: "tabs").map(\.name).contains("keepAwakeUntil")) else { return }
+        try db.execute(sql: "ALTER TABLE tabs ADD COLUMN keepAwakeUntil DATETIME")
     }
 
     /// `v6` — tabs can be grouped, and a saved tab outlives its page (§3.4b).

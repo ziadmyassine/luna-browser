@@ -86,6 +86,14 @@ Sixteen questions, answered in one sitting. **Where this log contradicts an olde
 | **Dia importer first** (§23.2) | Martin's daily browser, so it is both the priority importer and where dogfooding data comes from. |
 | **Cadence: one milestone at a time, autonomous within it** | Return at milestone boundaries and at any blocker, with something runnable and the spike results written down. |
 
+#### Memory (2026-12-18)
+
+| Decision | Consequence |
+|---|---|
+| **Live tabs adapt to memory pressure** (§19.2) | 8 tabs / 30 min while memory is free; 3 tabs / 5 min from a warning or critical event until macOS reports normal. The immediate pressure sweeps stay. `HibernationPolicy.adaptsToPressure` turns it off. |
+| **Luna Control's tabs count in the live budget** | A wake or an open promotes the tab and enforces the budget as `activateTab` does, without selecting it. |
+| **A tab can be kept awake, always or until a time** | Exempt from hibernation except under critical pressure. Stored per Mac (`v20`), not synced. Policy first; the UI waits for an approved design. |
+
 ## Section notes
 
 The introductions that stood at the head of these plan sections.

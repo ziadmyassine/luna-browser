@@ -10,6 +10,9 @@ in a release go under Unreleased, grouped by date.
 - **A leaking extension is restarted**: an extension whose background grows past 400 MB is restarted, and when the Mac runs short of memory Luna sends idle extensions away until they are needed. Bitwarden's background grew by about 50 MB a minute until it passed 1 GB.
 - **Extensions start when they are needed**: Luna used to start every extension's background at launch, in every Space, and keep it running. Extensions now start when something they listen for happens, as in Chrome, so an idle extension uses no memory.
 - **No more crash when a password manager's app quits**: an extension talking to an app on this Mac (1Password, Bitwarden) could crash Luna if it sent a message just after the app had quit or been stopped. The extension now sees the connection close, as in Chrome.
+- **Fewer tabs stay awake when the Mac is short of memory**: while memory is free, the tab in front and the 7 you used last stay loaded, and others sleep 30 minutes after you leave them. Once macOS reports memory pressure, only the tab in front and 2 more stay loaded, and others sleep 5 minutes after you leave them, until macOS says memory is back to normal. A sleeping tab reloads when you open it.
+- **Tabs an agent opens or works in count toward the same limit**: a Luna Control agent waking or opening a tab used to add one more loaded page on top of yours. Its tabs now count like tabs you open, so the tab you used longest ago goes to sleep instead.
+- **Sleeping tabs use less memory**: a sleeping tab kept part of its page's state in memory. It now keeps only its address, history and title, as after a relaunch.
 
 ### 2026-12-14
 

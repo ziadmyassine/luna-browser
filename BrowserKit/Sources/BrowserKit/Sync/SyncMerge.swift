@@ -97,6 +97,7 @@ public enum SyncMerge {
         tab.faviconKey = local.faviconKey
         tab.themeColor = local.themeColor
         tab.isDormant = local.isDormant
+        tab.keepAwakeUntil = local.keepAwakeUntil
         tab.parentTabID = local.parentTabID
         if isLive {
             tab.url = local.url

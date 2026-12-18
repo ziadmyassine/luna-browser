@@ -275,6 +275,7 @@ private enum SyncApply {
         tab.interactionState = local.interactionState
         tab.hasUnread = local.hasUnread
         tab.isDormant = local.isDormant
+        tab.keepAwakeUntil = local.keepAwakeUntil
         return tab
     }
 

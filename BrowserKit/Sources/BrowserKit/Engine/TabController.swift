@@ -466,6 +466,9 @@ public final class TabController: NSObject {
         observations.removeAll()
         audibleFrames.removeAll()
         playedAudio = false
+        // Keyed by this view's history items, which no later view shares, so
+        // the documents would only be held, never shown.
+        markdownHistory.removeAll()
 
         view.stopLoading()
         view.navigationDelegate = nil
