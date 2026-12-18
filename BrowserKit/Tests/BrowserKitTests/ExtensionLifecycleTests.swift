@@ -64,7 +64,96 @@ struct ExtensionLifecycleTests {
         #expect(host.contexts["lunafixture"] !== before)
     }
 
+    // MARK: - Memory
+
+    /// Critical pressure sends every non-persistent background away: the
+    /// context is unloaded and attached again, and nothing starts until
+    /// WebKit needs it.
+    @Test func criticalPressureCyclesContextsWithoutStartingThem() async throws {
+        let installed = try await Self.installedFixture()
+        let manager = installed.manager, spaceID = installed.spaceID, id = installed.id, starts = installed.starts
+        let before = try #require(manager.context(id, inSpace: spaceID))
+
+        await manager.relieve(.normal)
+        #expect(manager.context(id, inSpace: spaceID) === before)
+
+        await manager.relieve(.critical)
+        let after = try #require(manager.context(id, inSpace: spaceID))
+        #expect(after !== before, "the context was not cycled")
+        #expect(starts.count == 0)
+        manager.tearDown()
+    }
+
+    /// A warning spares a Space someone has a live tab in.
+    @Test func aWarningCyclesOnlySpacesWithNoLiveTab() async throws {
+        let installed = try await Self.installedFixture()
+        let manager = installed.manager, busy = installed.spaceID, id = installed.id
+        let browser = OneLiveTabBrowser(space: busy)
+        manager.browser = browser
+        let busyBefore = manager.context(id, inSpace: busy)
+
+        await manager.relieve(.warning)
+        #expect(manager.context(id, inSpace: busy) === busyBefore)
+
+        browser.live = nil
+        await manager.relieve(.warning)
+        #expect(manager.context(id, inSpace: busy) !== busyBefore)
+        manager.tearDown()
+    }
+
+    /// The size cap: a background process past it is cycled; one under it,
+    /// or one whose process cannot be found, is left alone.
+    @Test func aBackgroundPastTheCapIsCycled() async throws {
+        let installed = try await Self.installedFixture()
+        let manager = installed.manager, spaceID = installed.spaceID, id = installed.id, starts = installed.starts
+        var size: UInt64 = 100 << 20
+        var pid: pid_t? = 4242
+        manager.backgroundPID = { _ in pid }
+        manager.footprint = { _ in size }
+        let first = manager.context(id, inSpace: spaceID)
+
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) === first)
+
+        size = ExtensionManager.footprintCap + 1
+        pid = nil
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) === first)
+
+        pid = 4242
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) !== first)
+        #expect(starts.count == 0)
+        manager.tearDown()
+    }
+
     // MARK: - Helpers
+
+    final class Counter {
+        var count = 0
+    }
+
+    /// The fixture installed in one Space, with starts counted.
+    static func installedFixture() async throws -> Installed {
+        let (store, spaceID) = try await makeTemporaryStoreWithSpace()
+        let manager = ExtensionManager(store: store, library: ExtensionLibrary(root: temporaryDirectory()))
+        let starts = Counter()
+        manager.backgroundStarter = { _ in
+            starts.count += 1
+            return true
+        }
+        _ = manager.controller(forSpace: spaceID, dataStore: WKWebsiteDataStore(forIdentifier: UUID()))
+        let request = try await manager.prepareInstall(from: fixture)
+        try await manager.install(request, granting: request.grantingEverything, inSpace: spaceID)
+        return Installed(manager: manager, spaceID: spaceID, id: request.id, starts: starts)
+    }
+
+    struct Installed {
+        let manager: ExtensionManager
+        let spaceID: UUID
+        let id: String
+        let starts: Counter
+    }
 
     static func makeHost() -> (ExtensionHost, WKWebsiteDataStore) {
         let dataStore = WKWebsiteDataStore(forIdentifier: UUID())
@@ -95,5 +184,30 @@ struct ExtensionLifecycleTests {
         """.utf8).write(to: folder.appending(path: "manifest.json"))
         try Data("// Stays loaded.\n".utf8).write(to: folder.appending(path: "background.js"))
         return folder
+    }
+}
+
+/// One Space with one tab, live until the test lets it go.
+@MainActor
+private final class OneLiveTabBrowser: ExtensionBrowser {
+    let space: UUID
+    let tab: Tab
+    var live: TabController?
+
+    init(space: UUID) {
+        self.space = space
+        tab = Tab(spaceID: space, url: URL(string: "about:blank")!)
+        live = TabController(id: tab.id, dataStore: .nonPersistent())
+    }
+
+    func extensionWindows(inSpace space: UUID) -> (ids: [UUID], focused: UUID?) { ([], nil) }
+    func extensionTabs(inSpace space: UUID) -> [Tab] { space == self.space ? [tab] : [] }
+    func activeTabID(inWindow window: UUID) -> UUID? { nil }
+    func controller(for id: UUID) -> TabController? { id == tab.id ? live : nil }
+    func activateTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func loadURL(_ url: URL, inTab id: UUID) {}
+    func openExtensionTab(url: URL?, inSpace space: UUID, configuration: WKWebViewConfiguration?, activate: Bool) -> UUID? {
+        nil
     }
 }

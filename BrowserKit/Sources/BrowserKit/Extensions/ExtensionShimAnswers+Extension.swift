@@ -282,7 +282,7 @@ extension ExtensionHost {
         return pages
     }
 
-    private func openPopupURL(of context: WKWebExtensionContext) -> URL? {
+    func openPopupURL(of context: WKWebExtensionContext) -> URL? {
         let actions = [context.action(for: nil)] + snapshot.tabs.compactMap { tabAdapter($0) }.map { context.action(for: $0) }
         return actions.lazy.compactMap { $0?.popupWebView?.url }.first
     }

@@ -28,6 +28,14 @@ public final class ExtensionManager {
 
     private let store: BrowserStore
     private let library: ExtensionLibrary
+    /// Handed to every host; tests count the starts.
+    var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
+    /// Which process runs a context's background, and how big it is: the size
+    /// cap's two readings, replaced in tests.
+    var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
+    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.bytes(of: $0) }
+    private var sizeTimer: Timer?
+    private var isCheckingSizes = false
     private var hosts: [UUID: ExtensionHost] = [:]
     private var installed: [String: Installed] = [:]
 
@@ -67,6 +75,7 @@ public final class ExtensionManager {
         host.services = services
         host.store = store
         host.native = ExtensionNative(ownFolder: library.nativeHostsFolder)
+        host.backgroundStarter = backgroundStarter
         host.onGrantsChanged = { [weak self] id, grants in self?.remember(grants, for: id, inSpace: spaceID) }
         hosts[spaceID] = host
         host.sync()
@@ -76,6 +85,7 @@ public final class ExtensionManager {
     /// Reads what is installed and loads it, one context at a time, spaced
     /// out. Call once, after the first window is on screen (§4).
     public func start(spaces: [(id: UUID, dataStore: WKWebsiteDataStore, sharesSessions: Bool)]) async {
+        startSizeChecks()
         try? FileManager.default.removeItem(at: library.root.appending(path: ".staging"))
         for (record, rows) in (try? await store.installedExtensions()) ?? [] {
             var details: ExtensionDetails?
@@ -126,6 +136,8 @@ public final class ExtensionManager {
     /// Unloads every context, for a session going away. The hosts stay, so a
     /// web view built afterwards still gets its Space's controller.
     public func tearDown() {
+        sizeTimer?.invalidate()
+        sizeTimer = nil
         for host in hosts.values { host.tearDown() }
     }
 
@@ -323,4 +335,82 @@ public final class ExtensionManager {
         guard let webExtension = try? await WKWebExtension(resourceBaseURL: directory) else { return nil }
         return ExtensionDetails(webExtension, directory: directory)
     }
+}
+
+// MARK: - Memory
+
+extension ExtensionManager {
+
+    /// The most one extension background process may hold before it is
+    /// cycled. Measured 2026-12-18 with the owner's six extensions: the five
+    /// healthy ones stayed at or under 192 MB, while Bitwarden's process grew
+    /// 35 to 57 MB a minute from about 270 MB and passed 1 GB before WebKit
+    /// replaced it. Twice the largest healthy host leaves room for a busy
+    /// moment; with a check every two minutes a leak is stopped near 500 MB.
+    static let footprintCap: UInt64 = 400 << 20
+    static let sizeCheckInterval: TimeInterval = 120
+
+    /// Sends extension backgrounds away so macOS gets their memory back. Under
+    /// critical pressure every Space's; under a warning only those of Spaces
+    /// with no live tab, where nothing is using them. A persistent page, and
+    /// an extension whose popup is open, are left running. The tab lifecycle
+    /// calls this from its own pressure handler.
+    public func relieve(_ pressure: MemoryPressure) async {
+        let spaces: [ExtensionHost]
+        switch pressure {
+        case .normal: return
+        case .warning: spaces = hosts.values.filter { !hasLiveTab(inSpace: $0.spaceID) }
+        case .critical: spaces = Array(hosts.values)
+        }
+        var cycled = 0
+        for host in spaces {
+            for (id, context) in host.contexts
+            where !context.webExtension.hasPersistentBackgroundContent && host.openPopupURL(of: context) == nil {
+                // Spaced as `start` spaces loads (§4).
+                if cycled > 0 { try? await Task.sleep(for: Self.launchStagger) }
+                await host.cycle(id)
+                cycled += 1
+            }
+        }
+    }
+
+    /// Cycles every context whose background process is over `footprintCap`.
+    /// Contexts that share a process go together: the process is what is big.
+    func checkSizes() async {
+        guard !isCheckingSizes else { return }
+        isCheckingSizes = true
+        defer { isCheckingSizes = false }
+        for host in Array(hosts.values) {
+            var byProcess: [pid_t: [String]] = [:]
+            for (id, context) in host.contexts {
+                if let pid = backgroundPID(context) { byProcess[pid, default: []].append(id) }
+            }
+            for (pid, ids) in byProcess {
+                guard let bytes = footprint(pid), bytes > Self.footprintCap else { continue }
+                NSLog("Luna: extension background %d holds %llu MB in Space %@; restarting %@",
+                      pid, bytes >> 20, host.spaceID.uuidString, ids.sorted().joined(separator: ", "))
+                for id in ids { await host.cycle(id) }
+            }
+        }
+    }
+
+    private func startSizeChecks() {
+        guard sizeTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.sizeCheckInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.checkSizes() }
+            }
+        }
+        // §19.6: nothing here is worth waking an idle Mac on the second.
+        timer.tolerance = 30
+        sizeTimer = timer
+    }
+
+    private func hasLiveTab(inSpace spaceID: UUID) -> Bool {
+        guard let browser else { return false }
+        return browser.extensionTabs(inSpace: spaceID).contains { browser.controller(for: $0.id) != nil }
+    }
+
+    func context(_ id: String, inSpace spaceID: UUID) -> WKWebExtensionContext? { hosts[spaceID]?.contexts[id] }
 }

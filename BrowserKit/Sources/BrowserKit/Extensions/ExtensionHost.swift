@@ -215,6 +215,18 @@ public final class ExtensionHost: NSObject {
         if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
     }
 
+    /// Unloads and attaches again, which ends its background process. A
+    /// persistent page is started again, as at load; any other waits for WebKit.
+    func cycle(_ id: String) async {
+        guard let entry = loaded[id] else { return }
+        do {
+            let context = try await attach(id, from: entry.directory, grants: entry.grants)
+            if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+        } catch {
+            NSLog("Luna: extension %@ did not load again in Space %@: %@", id, spaceID.uuidString, error.localizedDescription)
+        }
+    }
+
     private func errorsDidUpdate(_ context: WKWebExtensionContext?) {
         guard let context, contexts[context.uniqueIdentifier] === context else { return }
         let failed = context.errors.contains {
