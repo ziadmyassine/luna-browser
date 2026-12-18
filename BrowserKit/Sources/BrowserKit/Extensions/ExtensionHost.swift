@@ -32,6 +32,8 @@ public final class ExtensionHost: NSObject {
     let shim = ExtensionShimState()
     /// A runtime prompt was answered; the manager persists the new grants.
     var onGrantsChanged: ((String, ExtensionGrants) -> Void)?
+    /// How a background is started; tests count the calls.
+    var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
 
     private(set) var contexts: [String: WKWebExtensionContext] = [:]
     /// Internal only because the delegate is next door and updates grants.
@@ -128,7 +130,11 @@ public final class ExtensionHost: NSObject {
             await clearWorkerRegistrations()
         }
         let context = try await attach(id, from: directory, grants: grants)
-        if context.webExtension.hasBackgroundContent, await !Self.startBackground(context) {
+        // Only a persistent page is started here. WebKit loads any other
+        // background on demand, when an event it listens for fires
+        // (WKWebExtensionContext.h, `loadBackgroundContent`); starting each
+        // at launch kept every one, and its process, in memory in every Space.
+        if context.webExtension.hasPersistentBackgroundContent, await !backgroundStarter(context) {
             await recover(id)
         }
     }
@@ -191,7 +197,7 @@ public final class ExtensionHost: NSObject {
         unload(id)
         await clearWorkerRegistrations()
         guard let context = try? await attach(id, from: entry.directory, grants: entry.grants) else { return }
-        _ = await Self.startBackground(context)
+        _ = await backgroundStarter(context)
     }
 
     private func errorsDidUpdate(_ context: WKWebExtensionContext?) {

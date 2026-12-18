@@ -250,7 +250,7 @@ extension ExtensionHost {
     private func wakeBackground(_ context: WKWebExtensionContext) async -> Any? {
         guard context.webExtension.hasBackgroundContent else { return nil }
         for attempt in 0 ..< 3 {
-            if await Self.startBackground(context) { return nil }
+            if await backgroundStarter(context) { return nil }
             if attempt < 2 { try? await Task.sleep(for: .milliseconds(400)) }
         }
         shim.note("restarted: its worker would not start", for: context.uniqueIdentifier)

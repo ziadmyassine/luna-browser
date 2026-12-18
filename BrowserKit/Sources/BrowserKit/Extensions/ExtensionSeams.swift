@@ -47,6 +47,10 @@ public struct ExtensionPermissionPrompt: Sendable {
     public let tabID: UUID?
 }
 
+/// Starts an extension's background content: true once it runs, false on an
+/// error or no answer in time.
+typealias BackgroundStarter = @MainActor (WKWebExtensionContext) async -> Bool
+
 public enum ExtensionError: LocalizedError, Equatable {
     case notAvailable(String)
     case unknownExtension

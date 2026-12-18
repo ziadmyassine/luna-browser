@@ -7,6 +7,7 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-18
 
+- **Extensions start when they are needed**: Luna used to start every extension's background at launch, in every Space, and keep it running. Extensions now start when something they listen for happens, as in Chrome, so an idle extension uses no memory.
 - **No more crash when a password manager's app quits**: an extension talking to an app on this Mac (1Password, Bitwarden) could crash Luna if it sent a message just after the app had quit or been stopped. The extension now sees the connection close, as in Chrome.
 
 ### 2026-12-14
