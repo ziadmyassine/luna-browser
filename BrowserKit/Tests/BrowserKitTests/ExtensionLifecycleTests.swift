@@ -102,10 +102,37 @@ struct ExtensionLifecycleTests {
     }
 
     /// The size cap: a background process past it is cycled; one under it,
-    /// or one whose process cannot be found, is left alone.
+    /// or one whose process was never seen, is left alone.
     @Test func aBackgroundPastTheCapIsCycled() async throws {
         let installed = try await Self.installedFixture()
         let manager = installed.manager, spaceID = installed.spaceID, id = installed.id, starts = installed.starts
+        var size = ExtensionManager.footprintCap + 1
+        var pid: pid_t?
+        manager.backgroundPID = { _ in pid }
+        manager.footprint = { _ in size }
+        let first = manager.context(id, inSpace: spaceID)
+
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) === first, "cycled with no process to measure")
+
+        pid = 4242
+        size = 100 << 20
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) === first)
+
+        size = ExtensionManager.footprintCap + 1
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) !== first)
+        #expect(starts.count == 0)
+        manager.tearDown()
+    }
+
+    /// WebKit unloads an idle worker's page every half minute or so but keeps
+    /// its process, and the leak lives in the process. Measured only while the
+    /// page was up, Bitwarden reached 790 MB without a single check seeing it.
+    @Test func aProcessIsStillMeasuredWhileItsPageIsUnloaded() async throws {
+        let installed = try await Self.installedFixture()
+        let manager = installed.manager, spaceID = installed.spaceID, id = installed.id
         var size: UInt64 = 100 << 20
         var pid: pid_t? = 4242
         manager.backgroundPID = { _ in pid }
@@ -113,17 +140,10 @@ struct ExtensionLifecycleTests {
         let first = manager.context(id, inSpace: spaceID)
 
         await manager.checkSizes()
-        #expect(manager.context(id, inSpace: spaceID) === first)
-
-        size = ExtensionManager.footprintCap + 1
         pid = nil
+        size = ExtensionManager.footprintCap + 1
         await manager.checkSizes()
-        #expect(manager.context(id, inSpace: spaceID) === first)
-
-        pid = 4242
-        await manager.checkSizes()
-        #expect(manager.context(id, inSpace: spaceID) !== first)
-        #expect(starts.count == 0)
+        #expect(manager.context(id, inSpace: spaceID) !== first, "the process went unmeasured while its page was away")
         manager.tearDown()
     }
 

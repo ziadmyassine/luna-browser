@@ -33,8 +33,15 @@ public final class ExtensionManager {
     /// Which process runs a context's background, and how big it is: the size
     /// cap's two readings, replaced in tests.
     var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
-    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.bytes(of: $0) }
+    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.isWebContent($0) ? ExtensionFootprint.bytes(of: $0) : nil }
     private var sizeTimer: Timer?
+    /// The last process seen running each loaded context's background.
+    private var backgroundProcesses: [ObjectIdentifier: SeenProcess] = [:]
+
+    private struct SeenProcess {
+        weak var context: WKWebExtensionContext?
+        let pid: pid_t
+    }
     private var isCheckingSizes = false
     private var hosts: [UUID: ExtensionHost] = [:]
     private var installed: [String: Installed] = [:]
@@ -376,15 +383,27 @@ extension ExtensionManager {
 
     /// Cycles every context whose background process is over `footprintCap`.
     /// Contexts that share a process go together: the process is what is big.
+    /// WebKit unloads an idle worker's page within a minute but keeps its
+    /// process, where the leak lives, so the process last seen is measured.
     func checkSizes() async {
         guard !isCheckingSizes else { return }
         isCheckingSizes = true
         defer { isCheckingSizes = false }
-        for host in Array(hosts.values) {
+        var seen: [ObjectIdentifier: SeenProcess] = [:]
+        var byHost: [(ExtensionHost, [pid_t: [String]])] = []
+        for host in hosts.values {
             var byProcess: [pid_t: [String]] = [:]
             for (id, context) in host.contexts {
-                if let pid = backgroundPID(context) { byProcess[pid, default: []].append(id) }
+                let key = ObjectIdentifier(context)
+                let last = backgroundProcesses[key].flatMap { $0.context === context ? $0.pid : nil }
+                guard let pid = backgroundPID(context) ?? last else { continue }
+                seen[key] = SeenProcess(context: context, pid: pid)
+                byProcess[pid, default: []].append(id)
             }
+            byHost.append((host, byProcess))
+        }
+        backgroundProcesses = seen
+        for (host, byProcess) in byHost {
             for (pid, ids) in byProcess {
                 guard let bytes = footprint(pid), bytes > Self.footprintCap else { continue }
                 NSLog("Luna: extension background %d holds %llu MB in Space %@; restarting %@",

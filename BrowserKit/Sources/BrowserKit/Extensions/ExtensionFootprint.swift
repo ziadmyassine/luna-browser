@@ -22,6 +22,15 @@ enum ExtensionFootprint {
         return result == 0 ? info.ri_phys_footprint : nil
     }
 
+    /// Whether `pid` is still a WebKit page process: a remembered pid can
+    /// have gone and been handed to something else.
+    nonisolated static func isWebContent(_ pid: pid_t) -> Bool {
+        // PROC_PIDPATHINFO_MAXSIZE, which Swift does not import.
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return String(cString: path).hasSuffix("/com.apple.WebKit.WebContent")
+    }
+
     /// The WebContent process of the context's background page, or nil while
     /// none is loaded. WebKit has no public way to say; `_backgroundWebView`
     /// and `_webProcessIdentifier` are private, read only where they answer.
