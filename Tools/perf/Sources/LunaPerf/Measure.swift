@@ -8,10 +8,7 @@
 //  does not own: WebKit's WebContent, Networking and GPU services are children
 //  of launchd (`ppid == 1`).
 //
-//  That is also why helper processes are found by diffing the set of live
-//  WebKit XPC services before and after the run: there is no public way to ask
-//  "which WebContent process belongs to this app". `responsibility_get_pid_…`
-//  would answer it and is banned (D10), and `launchctl procinfo` needs root.
+//  Which of those helpers are the measured app's is `Attribution`'s question.
 //
 
 import CoreGraphics
@@ -56,10 +53,29 @@ enum Measure {
         return table
     }
 
-    /// Every live WebKit XPC service on the machine. Matched on the framework
-    /// path, so an Electron app's renderers never land in the total.
-    static func webKitHelpers() -> Set<Int32> {
+    /// The live WebKit XPC services that run in `pid`'s coalition. Matched on
+    /// the framework path first, so an Electron app's renderers are never asked
+    /// about, then on the owner (`Attribution`), so Safari's, Outlook's and
+    /// Raycast's are dropped.
+    static func webKitHelpers(ownedBy pid: Int32) -> Set<Int32> {
+        guard let owner = owner(of: pid) else { return [] }
+        let table = Dictionary(uniqueKeysWithValues: webKitProcesses().map { ($0, launchctl($0)) })
+        return Attribution.pids(ownedBy: owner, in: table)
+    }
+
+    /// Every live WebKit XPC service on the machine, whoever's. Cheap, so it is
+    /// the baseline taken where a `launchctl` per process would land inside a
+    /// timed window.
+    static func webKitProcesses() -> Set<Int32> {
         Set(processTable().filter { $0.value.contains("WebKit.framework") }.keys)
+    }
+
+    static func owner(of pid: Int32) -> Owner? {
+        Attribution.owner(launchctl: launchctl(pid))
+    }
+
+    private static func launchctl(_ pid: Int32) -> String {
+        shell("/bin/launchctl", ["print", "pid/\(pid)"])
     }
 
     static func memory(of pids: [Int32]) -> [ProcMemory] {
@@ -81,6 +97,18 @@ enum Measure {
                 footprintKB: footprintKB(pid)
             )
         }
+    }
+
+    /// `phys_footprint` straight from the kernel, the number `footprint(1)`
+    /// prints, without a subprocess per pid: `soak` samples a dozen processes
+    /// every 30 s for as long as it runs. Same-user processes only, which every
+    /// WebKit helper of this harness is. Nil once the process has gone.
+    static func physFootprintKB(_ pid: Int32) -> Int? {
+        var info = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        return result == 0 ? Int(info.ri_phys_footprint / 1024) : nil
     }
 
     /// `footprint(1)` prints `Footprint: 1.2 GB` / `... 900 MB` / `... 1632 KB`.

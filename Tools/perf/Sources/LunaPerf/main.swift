@@ -10,6 +10,9 @@
 //    tabs   <total> <spaces> <live> N tabs across M Spaces, `live` of them awake,
 //                                   measured across every WebKit process they spawn
 //
+//  `soak` (SoakScenario.swift) runs extensions and live pages for minutes and
+//  fails on any process that keeps growing.
+//
 //  `tabs` drives the real `TabController` through `BrowserKit` but has none of
 //  Luna's chrome; `launch` measures that half, and `docs/PERF.md` adds the two
 //  up with the caveat stated.
@@ -104,7 +107,7 @@ case "launch":
     var helperCount = 0
 
     for run in 1...runs {
-        let baseline = Measure.webKitHelpers()
+        let baseline = Measure.webKitProcesses()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         // §19.1's "to interactive" is Luna's own to report: it knows when the
@@ -139,7 +142,7 @@ case "launch":
             // Let the session restore land, then measure what a restored Luna
             // costs before the user has touched anything.
             pump(seconds: 5)
-            let helpers = Measure.webKitHelpers().subtracting(baseline)
+            let helpers = Measure.webKitHelpers(ownedBy: process.processIdentifier).subtracting(baseline)
             helperCount = helpers.count
             idle = report("idle, session restored", Measure.memory(of: [process.processIdentifier] + helpers))
         }
@@ -171,7 +174,7 @@ case "tabs":
     let spaceCount = Int(arguments.count > 2 ? arguments[2] : "") ?? 3
     let live = Int(arguments.count > 3 ? arguments[3] : "") ?? 6
 
-    let baseline = Measure.webKitHelpers()
+    let baseline = Measure.webKitProcesses()
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
     app.finishLaunching()
@@ -246,7 +249,7 @@ case "tabs":
         print("  \((blob?.count ?? 0) * coldTabs.count / 1024) KB of session blobs "
               + "across \(coldTabs.count) cold tabs")
 
-        liveHelpers = Measure.webKitHelpers().subtracting(baseline)
+        liveHelpers = Measure.webKitHelpers(ownedBy: getpid()).subtracting(baseline)
         hot = report("\(total) tabs, \(live) live", Measure.memory(of: [getpid()] + liveHelpers))
 
         boxes = controllers.dropFirst().map { WeakView($0.webView) }
@@ -266,7 +269,7 @@ case "tabs":
     for wait in waits {
         pump(seconds: wait)
         elapsed += wait
-        afterHelpers = Measure.webKitHelpers().subtracting(baseline)
+        afterHelpers = Measure.webKitHelpers(ownedBy: getpid()).subtracting(baseline)
         cold = report("+\(Int(elapsed)) s after hibernating \(live - 1)",
                       Measure.memory(of: [getpid()] + afterHelpers))
     }
@@ -513,9 +516,15 @@ case "blocking":
                  + "%d stalls over 100 ms, %.1f s of main thread lost in total",
                  total / 1_000_000, gaps.max() ?? 0, stalls.count, lost / 1000))
 
+// MARK: - soak (extensions and live pages over minutes: what grows?)
+
+case "soak":
+    runSoak(arguments)
+
 default:
     print("usage: luna-perf seed <db> <spaces> <tabs> | launch <binary> <runs> "
-          + "| tabs <total> <spaces> <live> | page <repeats> | blocking | leak")
+          + "| tabs <total> <spaces> <live> | page <repeats> | blocking | leak "
+          + "| soak <support> <pages> <minutes> [interval]")
 }
 
 // Leaks takes its memory graph from a live process, and one taken as the process
