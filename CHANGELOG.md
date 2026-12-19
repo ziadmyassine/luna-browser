@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.8 — 2026-12-19
+
 ### 2026-12-19
 
 - **Keep a tab awake**: right-click a tab and choose Keep Awake to keep it loaded for 1 hour, 4 hours or always, so it does not reload when you go back to it. The submenu says when the tab goes to sleep ("Sleeps in 12 min") and how much memory it uses. A tab you keep awake shows a cup in the sidebar, and is not archived while it is kept. Choosing it for a tab that is already asleep does not reload it: it stays awake from the next time you open it. Also in View ▸ Keep Tab Awake… and the Command Bar. When the Mac runs out of memory, Luna can still put a kept tab to sleep, and the submenu says so.
