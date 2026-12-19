@@ -5,6 +5,12 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-18
+
+- **A leaking extension is restarted**: an extension whose background grows past 400 MB is restarted, and when the Mac runs short of memory Luna sends idle extensions away until they are needed. Bitwarden's background grew by about 50 MB a minute until it passed 1 GB.
+- **Extensions start when they are needed**: Luna used to start every extension's background at launch, in every Space, and keep it running. Extensions now start when something they listen for happens, as in Chrome, so an idle extension uses no memory.
+- **No more crash when a password manager's app quits**: an extension talking to an app on this Mac (1Password, Bitwarden) could crash Luna if it sent a message just after the app had quit or been stopped. The extension now sees the connection close, as in Chrome.
+
 ### 2026-12-14
 
 - **Send a link to Motrix or aria2**: turn on Settings › General › Download manager, pick Motrix or aria2, and paste the app's RPC secret (in Motrix: Settings › Advanced). Right-click a link and choose Send Link to Motrix: the app downloads it with the cookies of the Space you are in, and a toast says it was sent, or that the app isn't running. Luna only talks to the app on this Mac and sends nothing without the secret. A link that redirects is followed first, so the app gets the final address and only that site's cookies. Not offered in private windows.

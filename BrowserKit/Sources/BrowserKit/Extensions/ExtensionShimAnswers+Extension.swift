@@ -250,7 +250,7 @@ extension ExtensionHost {
     private func wakeBackground(_ context: WKWebExtensionContext) async -> Any? {
         guard context.webExtension.hasBackgroundContent else { return nil }
         for attempt in 0 ..< 3 {
-            if await Self.startBackground(context) { return nil }
+            if await backgroundStarter(context) { return nil }
             if attempt < 2 { try? await Task.sleep(for: .milliseconds(400)) }
         }
         shim.note("restarted: its worker would not start", for: context.uniqueIdentifier)
@@ -282,7 +282,7 @@ extension ExtensionHost {
         return pages
     }
 
-    private func openPopupURL(of context: WKWebExtensionContext) -> URL? {
+    func openPopupURL(of context: WKWebExtensionContext) -> URL? {
         let actions = [context.action(for: nil)] + snapshot.tabs.compactMap { tabAdapter($0) }.map { context.action(for: $0) }
         return actions.lazy.compactMap { $0?.popupWebView?.url }.first
     }

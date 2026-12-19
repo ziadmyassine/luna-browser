@@ -32,12 +32,17 @@ public final class ExtensionHost: NSObject {
     let shim = ExtensionShimState()
     /// A runtime prompt was answered; the manager persists the new grants.
     var onGrantsChanged: ((String, ExtensionGrants) -> Void)?
+    /// How a background is started; tests count the calls.
+    var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
+    /// The clock recovery's backoff reads.
+    var now: () -> Date = Date.init
 
     private(set) var contexts: [String: WKWebExtensionContext] = [:]
     /// Internal only because the delegate is next door and updates grants.
     var loaded: [String: (directory: URL, grants: ExtensionGrants)] = [:]
     private var hasClearedWorkers = false
-    private var lastRecovery: [String: Date] = [:]
+    /// Recoveries since the extension was last loaded, and when the last was.
+    private var recoveries: [String: (count: Int, last: Date)] = [:]
     private var errorObserver: (any NSObjectProtocol)?
 
     private(set) var snapshot = ExtensionSnapshot()
@@ -45,9 +50,11 @@ public final class ExtensionHost: NSObject {
     private var windowAdapters: [UUID: ExtensionWindow] = [:]
     private var tabProperties: [UUID: TabProperties] = [:]
 
-    /// A failed background is retried at most this often (§4: a failed worker
-    /// stays failed unless the host reloads it).
-    static let recoveryInterval: TimeInterval = 60
+    /// The waits before each recovery after the first (§4: a failed worker
+    /// stays failed unless the host reloads it). Past the last, the extension
+    /// is left as it is until it is loaded again: retrying once a minute for
+    /// good kept a broken one churning a process all day.
+    static let recoveryBackoff: [TimeInterval] = [60, 5 * 60, 30 * 60]
     /// `loadBackgroundContent` has been seen never to call back (§4, Ora with
     /// Bitwarden); after this long it is treated as failed.
     static let backgroundTimeout: Duration = .seconds(8)
@@ -123,12 +130,17 @@ public final class ExtensionHost: NSObject {
     /// Loads `id` from `directory` with `grants` applied first — WebKit keeps no
     /// grants across launches, so they are always Luna's to re-apply.
     func load(_ id: String, from directory: URL, grants: ExtensionGrants) async throws {
+        recoveries[id] = nil
         if !hasClearedWorkers {
             hasClearedWorkers = true
             await clearWorkerRegistrations()
         }
         let context = try await attach(id, from: directory, grants: grants)
-        if context.webExtension.hasBackgroundContent, await !Self.startBackground(context) {
+        // Only a persistent page is started here. WebKit loads any other
+        // background on demand, when an event it listens for fires
+        // (WKWebExtensionContext.h, `loadBackgroundContent`); starting each
+        // at launch kept every one, and its process, in memory in every Space.
+        if context.webExtension.hasPersistentBackgroundContent, await !backgroundStarter(context) {
             await recover(id)
         }
     }
@@ -182,16 +194,37 @@ public final class ExtensionHost: NSObject {
         await pagesStore.removeData(ofTypes: [WKWebsiteDataTypeServiceWorkerRegistrations], modifiedSince: .distantPast)
     }
 
-    /// Unload, clear the registrations, load again. Once a minute at most, and
-    /// a second failure is left for the next error to retry.
+    /// Unload, clear the registrations, attach again, on `recoveryBackoff`.
+    /// A failure inside a wait is left for the next error after it. Only a
+    /// persistent page is started; WebKit wakes any other when it is needed.
     func recover(_ id: String) async {
         guard let entry = loaded[id] else { return }
-        if let last = lastRecovery[id], Date().timeIntervalSince(last) < Self.recoveryInterval { return }
-        lastRecovery[id] = Date()
+        if let done = recoveries[id] {
+            guard done.count <= Self.recoveryBackoff.count else { return }
+            guard now().timeIntervalSince(done.last) >= Self.recoveryBackoff[done.count - 1] else { return }
+        }
+        let count = (recoveries[id]?.count ?? 0) + 1
+        recoveries[id] = (count, now())
+        if count > Self.recoveryBackoff.count {
+            NSLog("Luna: extension %@ recovered for the last time in Space %@; a further failure leaves it stopped",
+                  id, spaceID.uuidString)
+        }
         unload(id)
         await clearWorkerRegistrations()
         guard let context = try? await attach(id, from: entry.directory, grants: entry.grants) else { return }
-        _ = await Self.startBackground(context)
+        if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+    }
+
+    /// Unloads and attaches again, which ends its background process. A
+    /// persistent page is started again, as at load; any other waits for WebKit.
+    func cycle(_ id: String) async {
+        guard let entry = loaded[id] else { return }
+        do {
+            let context = try await attach(id, from: entry.directory, grants: entry.grants)
+            if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+        } catch {
+            NSLog("Luna: extension %@ did not load again in Space %@: %@", id, spaceID.uuidString, error.localizedDescription)
+        }
     }
 
     private func errorsDidUpdate(_ context: WKWebExtensionContext?) {
