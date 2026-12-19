@@ -99,15 +99,22 @@ final class TabLifecycleTests: XCTestCase {
 
     /// Hibernating hands the controller back; what the tab was showing, where
     /// it could go back to and its mute live on without it.
+    ///
+    /// The pages are simulated responses: file loads were refused on the CI
+    /// runner, and the history is what is restored, not the page's bytes.
     func testTheSweepDropsTheControllerAndAWakeRestoresTheTab() async throws {
         let session = try await makeSession()
-        let first = try page("first"), second = try page("second")
-        let tab = try XCTUnwrap(addTabs(1, to: session, idle: 2 * 60 * 60, url: first).first)
+        let first = try XCTUnwrap(URL(string: "https://example.invalid/first"))
+        let second = try XCTUnwrap(URL(string: "https://example.invalid/second"))
+        let tab = try XCTUnwrap(addTabs(1, to: session, idle: 2 * 60 * 60).first)
         let controller = session.ensureController(for: tab)
         controller.activate()
         try await settle(controller)
-        controller.load(second)
-        try await settle(controller)
+        for url in [first, second] {
+            controller.webView?.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>\(url.lastPathComponent)</p>")
+            try await settle(controller)
+        }
+        XCTAssertEqual(controller.webView?.backForwardList.currentItem?.url, second, "the fixture did not navigate")
         session.setMuted(true, tab: tab.id)
 
         // Not in `recentTabs`: outside any budget, idle for two hours.
@@ -115,9 +122,9 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertNil(session.controllers[tab.id], "a hibernated tab should not keep its controller")
 
         let woken = try XCTUnwrap(session.wakeForControl(tab.id))
-        try await settle(woken)
-        XCTAssertEqual(woken.webView?.url?.lastPathComponent, second.lastPathComponent)
-        XCTAssertEqual(woken.webView?.backForwardList.backItem?.url.lastPathComponent, first.lastPathComponent)
+        let list = try XCTUnwrap(woken.webView?.backForwardList)
+        XCTAssertEqual(list.currentItem?.url, second)
+        XCTAssertEqual(list.backItem?.url, first)
         XCTAssertTrue(woken.isMuted)
     }
 
@@ -141,6 +148,37 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertNotNil(TabLifecycle.expectedSleep(of: oldest, in: session))
         session.enforceLiveTabBudget()
         XCTAssertNil(session.controller(for: oldest)?.webView)
+    }
+
+    // MARK: - Hooks for the other halves of memory pressure
+
+    /// A warning or a critical event reaches the memory log and the
+    /// extensions; the return to normal reaches neither.
+    func testPressureIsHandedOnButNormalIsNot() async throws {
+        let session = try await makeSession()
+        var heard: [MemoryPressure] = []
+        let original = TabLifecycle.relievePressure
+        TabLifecycle.relievePressure = { level, _ in heard.append(level) }
+        defer { TabLifecycle.relievePressure = original }
+
+        TabLifecycle.memoryPressureChanged(.warning, in: session)
+        TabLifecycle.memoryPressureChanged(.critical, in: session)
+        TabLifecycle.memoryPressureChanged(.normal, in: session)
+
+        XCTAssertEqual(heard, [.warning, .critical])
+    }
+
+    /// `chrome.tabs.discard` puts a tab to sleep as the sweep does, controller
+    /// and all.
+    func testAnExtensionDiscardFreesTheController() async throws {
+        let session = try await makeSession()
+        let tab = try XCTUnwrap(addTabs(1, to: session, idle: 0).first)
+        wake(tab, in: session)
+
+        session.discardForExtension(tab.id)
+
+        XCTAssertNil(session.controllers[tab.id])
+        XCTAssertNotNil(session.tab(tab.id), "the tab itself stays")
     }
 
     // MARK: - Fixtures
@@ -170,12 +208,6 @@ final class TabLifecycleTests: XCTestCase {
     private func wake(_ tab: Tab, in session: BrowserSession) {
         session.ensureController(for: tab).activate()
         session.promote(tab.id)
-    }
-
-    private func page(_ name: String) throws -> URL {
-        let file = directory.appending(path: "\(name).html")
-        try "<p>\(name)</p>".write(to: file, atomically: true, encoding: .utf8)
-        return file
     }
 
     private func settle(_ controller: TabController) async throws {

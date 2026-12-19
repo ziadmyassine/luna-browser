@@ -51,6 +51,13 @@ extension BrowserSession {
     /// Keeps the tab awake, for good or until a time, or (nil) lets §19.2
     /// have it again. Not on the undo stack. Its sleep time, for showing
     /// beside it: `TabLifecycle.expectedSleep(of:in:)`.
+    /// `chrome.tabs.discard`: as the sweep puts a tab to sleep, except a tab
+    /// holding unsaved input, which it would lose.
+    func discardForExtension(_ id: UUID) {
+        guard !TabLifecycle.hasUnsavedInput(id, in: self) else { return }
+        discardController(id)
+    }
+
     func setKeepAwake(_ keepAwake: KeepAwake?, tab id: UUID) {
         guard var tab = list.tab(id), tab.keepAwake != keepAwake else { return }
         tab.keepAwake = keepAwake
@@ -93,6 +100,14 @@ final class TabLifecycle {
     /// What the memory-pressure source calls with each event: picks the
     /// profile the ordinary sweep runs from now on, and on a warning or a
     /// critical event sweeps at once. Called directly by tests.
+    /// The rest of the app's answer to a warning or a critical event: a line
+    /// in the memory log, and extension backgrounds sent away
+    /// (`ExtensionManager.relieve`). A variable so a test can listen.
+    static var relievePressure: @MainActor (MemoryPressure, BrowserSession) -> Void = { level, session in
+        MemoryTelemetry.shared.logNow(reason: level == .critical ? "pressure critical" : "pressure warning")
+        Task { [extensions = session.extensions] in await extensions?.relieve(level) }
+    }
+
     static func memoryPressureChanged(_ pressure: MemoryPressure, in session: BrowserSession) {
         installed[ObjectIdentifier(session)]?.pressureChanged(pressure)
     }
@@ -186,8 +201,9 @@ final class TabLifecycle {
 
     private func pressureChanged(_ level: MemoryPressure) {
         pressure = level
-        guard level != .normal else { return }
+        guard level != .normal, let session else { return }
         sweep(pressure: level, skipSnapshots: level == .critical)
+        Self.relievePressure(level, session)
     }
 
     private func expectedSleep(of id: UUID, now: Date) -> Date? {

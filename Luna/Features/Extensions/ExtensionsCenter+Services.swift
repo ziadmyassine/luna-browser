@@ -93,12 +93,8 @@ extension ExtensionsCenter: ExtensionServices {
         session.reorderTab(id, to: place, kind: tab.kind, group: target.groupID)
     }
 
-    /// As §19.2's lifecycle puts a tab to sleep, except a tab holding unsaved
-    /// input, which it would lose.
     func extensionDiscardTab(_ id: UUID) {
-        guard let session, !TabLifecycle.hasUnsavedInput(id, in: session), let controller = session.controller(for: id) else { return }
-        controller.hibernate()
-        session.cacheSession(of: controller)
+        session?.discardForExtension(id)
     }
 
     // MARK: - Groups
