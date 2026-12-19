@@ -3,7 +3,8 @@
 //  Luna
 //
 //  One line in the unified log saying where Luna's memory is: its own
-//  process, and each live tab's WebContent process. Every five minutes, and
+//  process, each live tab's WebContent process, and each extension
+//  background's. Every five minutes, and
 //  whenever macOS reports memory pressure. Read it with
 //  `log show --predicate 'subsystem == "dev.novapps.luna" AND category == "memory"'`.
 //  It stays on this Mac.
@@ -23,8 +24,17 @@ struct MemoryReport: Equatable {
         let footprint: UInt64?
     }
 
+    /// A process running extension backgrounds. Extension ids are not
+    /// browsing history, so they are logged in every build.
+    struct ExtensionEntry: Equatable {
+        let pid: pid_t
+        let extensionIDs: [String]
+        let footprint: UInt64?
+    }
+
     let luna: UInt64?
     let tabs: [TabEntry]
+    var extensions: [ExtensionEntry] = []
 
     /// Each process once: tabs that share one (a pop-up and its opener)
     /// would otherwise count it twice.
@@ -93,18 +103,27 @@ final class MemoryTelemetry {
             )
         }
         let sorted = tabs.sorted { ($0.footprint ?? 0, $1.pid) > ($1.footprint ?? 0, $0.pid) }
-        return MemoryReport(luna: ProcessFootprint.current(), tabs: sorted)
+        let extensions = (session.extensions?.extensionProcesses() ?? []).map {
+            MemoryReport.ExtensionEntry(pid: $0.pid, extensionIDs: $0.extensionIDs, footprint: ProcessFootprint.of(pid: $0.pid))
+        }.sorted { ($0.footprint ?? 0, $1.pid) > ($1.footprint ?? 0, $0.pid) }
+        return MemoryReport(luna: ProcessFootprint.current(), tabs: sorted, extensions: extensions)
     }
 
-    /// `luna 173 MB, tabs 712 MB in 3 processes: 4512 mail.google.com 689 MB, …`
+    /// `luna 173 MB, tabs 712 MB in 3 processes: 4512 mail.google.com 689 MB, …;
+    /// extensions 1056 MB: 90532 nngceckb… 1056 MB, …`
     static func line(for report: MemoryReport, showingHosts: Bool = true) -> String {
-        let head = "luna \(megabytes(report.luna)), tabs \(megabytes(report.tabsTotal)) in \(report.processCount) processes"
-        guard !report.tabs.isEmpty else { return head }
-        let entries = report.tabs.map { tab in
-            let host = showingHosts ? " \(tab.host ?? "-")" : ""
-            return "\(tab.pid)\(host) \(megabytes(tab.footprint))"
+        var line = "luna \(megabytes(report.luna)), tabs \(megabytes(report.tabsTotal)) in \(report.processCount) processes"
+        if !report.tabs.isEmpty {
+            line += ": " + report.tabs.map { tab in
+                let host = showingHosts ? " \(tab.host ?? "-")" : ""
+                return "\(tab.pid)\(host) \(megabytes(tab.footprint))"
+            }.joined(separator: ", ")
         }
-        return head + ": " + entries.joined(separator: ", ")
+        guard !report.extensions.isEmpty else { return line }
+        let total = report.extensions.compactMap(\.footprint).reduce(0, +)
+        return line + "; extensions \(megabytes(total)): " + report.extensions.map {
+            "\($0.pid) \($0.extensionIDs.joined(separator: "+")) \(megabytes($0.footprint))"
+        }.joined(separator: ", ")
     }
 
     private static func megabytes(_ bytes: UInt64?) -> String {
