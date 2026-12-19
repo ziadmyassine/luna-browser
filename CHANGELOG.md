@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.9 — 2026-12-19
+
 ### 2026-12-19
 
 - **A leaking extension is restarted, for real this time**: 0.4.8's 400 MB limit on an extension's background never took effect, because Luna only looked for the extension's process in the moments its page was loaded, and WebKit unloads idle extension pages every half minute while their process keeps growing. Luna now notes the process whenever the extension talks to it, so Bitwarden's background is restarted at about 400 MB instead of passing 1 GB. The memory line in the log now lists each extension process.
