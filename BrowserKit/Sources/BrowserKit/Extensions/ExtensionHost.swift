@@ -34,6 +34,15 @@ public final class ExtensionHost: NSObject {
     var onGrantsChanged: ((String, ExtensionGrants) -> Void)?
     /// How a background is started; tests count the calls.
     var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
+    /// Which process runs a context's background page; the manager's reader.
+    var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
+    /// The process last seen running each extension's background. WebKit
+    /// unloads an idle worker's page every half minute or so but keeps its
+    /// process, where a leak lives, and the page is gone at most moments a
+    /// timer looks. So it is noted whenever the page is known to be up — a
+    /// size check that finds it, and every message the extension sends —
+    /// and forgotten when the context is unloaded.
+    private(set) var backgroundProcesses: [String: pid_t] = [:]
     /// The clock recovery's backoff reads.
     var now: () -> Date = Date.init
 
@@ -149,6 +158,7 @@ public final class ExtensionHost: NSObject {
         guard let context = contexts.removeValue(forKey: id) else { return }
         try? controller.unload(context)
         loaded[id] = nil
+        backgroundProcesses[id] = nil
         shim.release(id)
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { MainActor.assumeIsolated { ExtensionNative.stopOrphans() } }
@@ -206,13 +216,19 @@ public final class ExtensionHost: NSObject {
         let count = (recoveries[id]?.count ?? 0) + 1
         recoveries[id] = (count, now())
         if count > Self.recoveryBackoff.count {
-            NSLog("Luna: extension %@ recovered for the last time in Space %@; a further failure leaves it stopped",
-                  id, spaceID.uuidString)
+            let space = spaceID
+            extensionLog.notice("\(id, privacy: .public) recovered for the last time in Space \(space, privacy: .public)")
         }
         unload(id)
         await clearWorkerRegistrations()
         guard let context = try? await attach(id, from: entry.directory, grants: entry.grants) else { return }
         if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+    }
+
+    func noteBackgroundProcess(of context: WKWebExtensionContext) {
+        let id = context.uniqueIdentifier
+        guard contexts[id] === context, let pid = backgroundPID(context) else { return }
+        backgroundProcesses[id] = pid
     }
 
     /// Unloads and attaches again, which ends its background process. A
@@ -223,7 +239,8 @@ public final class ExtensionHost: NSObject {
             let context = try await attach(id, from: entry.directory, grants: entry.grants)
             if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
         } catch {
-            NSLog("Luna: extension %@ did not load again in Space %@: %@", id, spaceID.uuidString, error.localizedDescription)
+            let space = spaceID, why = error.localizedDescription
+            extensionLog.error("\(id, privacy: .public) did not load again in Space \(space, privacy: .public): \(why, privacy: .public)")
         }
     }
 

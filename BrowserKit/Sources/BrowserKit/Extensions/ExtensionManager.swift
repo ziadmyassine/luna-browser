@@ -33,16 +33,10 @@ public final class ExtensionManager {
     /// Which process runs a context's background, and how big it is: the size
     /// cap's two readings, replaced in tests.
     var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
-    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.isWebContent($0) ? ExtensionFootprint.bytes(of: $0) : nil }
+    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.isWebContent($0) ? ProcessFootprint.of(pid: $0) : nil }
     private var sizeTimer: Timer?
-    /// The last process seen running each loaded context's background.
-    private var backgroundProcesses: [ObjectIdentifier: SeenProcess] = [:]
-
-    private struct SeenProcess {
-        weak var context: WKWebExtensionContext?
-        let pid: pid_t
-    }
     private var isCheckingSizes = false
+    private var hasCheckedSizes = false
     private var hosts: [UUID: ExtensionHost] = [:]
     private var installed: [String: Installed] = [:]
 
@@ -83,6 +77,7 @@ public final class ExtensionManager {
         host.store = store
         host.native = ExtensionNative(ownFolder: library.nativeHostsFolder)
         host.backgroundStarter = backgroundStarter
+        host.backgroundPID = { [weak self] in self?.backgroundPID($0) }
         host.onGrantsChanged = { [weak self] id, grants in self?.remember(grants, for: id, inSpace: spaceID) }
         hosts[spaceID] = host
         host.sync()
@@ -379,38 +374,48 @@ extension ExtensionManager {
                 cycled += 1
             }
         }
+        let level = String(describing: pressure)
+        extensionLog.notice("memory pressure \(level, privacy: .public): cycled \(cycled) extension contexts")
     }
 
     /// Cycles every context whose background process is over `footprintCap`.
     /// Contexts that share a process go together: the process is what is big.
-    /// WebKit unloads an idle worker's page within a minute but keeps its
-    /// process, where the leak lives, so the process last seen is measured.
     func checkSizes() async {
         guard !isCheckingSizes else { return }
         isCheckingSizes = true
         defer { isCheckingSizes = false }
-        var seen: [ObjectIdentifier: SeenProcess] = [:]
-        var byHost: [(ExtensionHost, [pid_t: [String]])] = []
-        for host in hosts.values {
-            var byProcess: [pid_t: [String]] = [:]
-            for (id, context) in host.contexts {
-                let key = ObjectIdentifier(context)
-                let last = backgroundProcesses[key].flatMap { $0.context === context ? $0.pid : nil }
-                guard let pid = backgroundPID(context) ?? last else { continue }
-                seen[key] = SeenProcess(context: context, pid: pid)
-                byProcess[pid, default: []].append(id)
-            }
-            byHost.append((host, byProcess))
+        if !hasCheckedSizes {
+            hasCheckedSizes = true
+            let contexts = hosts.values.flatMap(\.contexts.values)
+            let up = contexts.filter { backgroundPID($0) != nil }.count
+            extensionLog.notice("""
+                size cap: first check, \(contexts.count) contexts, \(up) with a background page up now, \
+                \(self.extensionProcesses().count) background processes known
+                """)
         }
-        backgroundProcesses = seen
-        for (host, byProcess) in byHost {
-            for (pid, ids) in byProcess {
-                guard let bytes = footprint(pid), bytes > Self.footprintCap else { continue }
-                NSLog("Luna: extension background %d holds %llu MB in Space %@; restarting %@",
-                      pid, bytes >> 20, host.spaceID.uuidString, ids.sorted().joined(separator: ", "))
-                for id in ids { await host.cycle(id) }
+        let processes = extensionProcesses()
+        for process in processes {
+            guard let host = hosts[process.spaceID], let bytes = footprint(process.pid), bytes > Self.footprintCap else { continue }
+            for id in process.extensionIDs {
+                let space = process.spaceID, pid = process.pid, megabytes = bytes >> 20
+                extensionLog.notice(
+                    "size cap: cycling \(id, privacy: .public), process \(pid) holds \(megabytes) MB, Space \(space, privacy: .public)"
+                )
+                await host.cycle(id)
             }
         }
+    }
+
+    /// Each extension background process known now, with the extensions in
+    /// it. A process stays listed while its page is unloaded; see
+    /// `ExtensionHost.backgroundProcesses`.
+    public func extensionProcesses() -> [ExtensionProcess] {
+        hosts.values.flatMap { host in
+            for context in host.contexts.values { host.noteBackgroundProcess(of: context) }
+            return Dictionary(grouping: host.backgroundProcesses, by: \.value).map { pid, entries in
+                ExtensionProcess(pid: pid, extensionIDs: entries.map(\.key).sorted(), spaceID: host.spaceID)
+            }
+        }.sorted { ($0.spaceID.uuidString, $0.pid) < ($1.spaceID.uuidString, $1.pid) }
     }
 
     private func startSizeChecks() {
@@ -432,4 +437,6 @@ extension ExtensionManager {
     }
 
     func context(_ id: String, inSpace spaceID: UUID) -> WKWebExtensionContext? { hosts[spaceID]?.contexts[id] }
+
+    func existingHost(_ spaceID: UUID) -> ExtensionHost? { hosts[spaceID] }
 }

@@ -54,6 +54,21 @@ final class MemoryTelemetryTests: XCTestCase {
         )
     }
 
+    /// Extension backgrounds are most of Luna's memory with a leaking
+    /// extension, so the line names each process and the extensions in it.
+    func testTheLineNamesEachExtensionProcess() {
+        var report = Self.report
+        report.extensions = [
+            .init(pid: 90532, extensionIDs: ["nngceckbapebfimnlniiiahkandclblb"], footprint: 1056 * Self.megabyte),
+            .init(pid: 90540, extensionIDs: ["aaaa", "bbbb"], footprint: nil)
+        ]
+        XCTAssertTrue(
+            MemoryTelemetry.line(for: report, showingHosts: false).hasSuffix(
+                "4600 ?; extensions 1056 MB: 90532 nngceckbapebfimnlniiiahkandclblb 1056 MB, 90540 aaaa+bbbb ?"
+            )
+        )
+    }
+
     func testASessionWithNoLiveTabsReportsLunaAlone() async throws {
         let store = try BrowserStore(path: directory.appending(path: "\(UUID().uuidString).sqlite"))
         let session = try await BrowserSession.restored(store: store)

@@ -147,6 +147,35 @@ struct ExtensionLifecycleTests {
         manager.tearDown()
     }
 
+    /// The app's case: WebKit has an idle worker's page unloaded at nearly
+    /// every moment the two-minute timer looks, so a check alone never saw
+    /// Bitwarden's process and it passed 1 GB. The page is up whenever the
+    /// extension sends Luna a message, so the process is noted there.
+    @Test func aProcessSeenOnlyWhileTheExtensionTalksIsCapped() async throws {
+        let installed = try await Self.installedFixture()
+        let manager = installed.manager, spaceID = installed.spaceID, id = installed.id
+        var pageUp = false
+        manager.backgroundPID = { _ in pageUp ? 4242 : nil }
+        manager.footprint = { _ in ExtensionManager.footprintCap + 1 }
+        let first = try #require(manager.context(id, inSpace: spaceID))
+        let host = try #require(manager.existingHost(spaceID))
+
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) === first, "cycled with no process ever seen")
+
+        pageUp = true
+        host.webExtensionController(
+            host.controller, sendMessage: ["word": "hello"], toApplicationWithIdentifier: "com.example.absent", for: first
+        ) { _, _ in }
+        pageUp = false
+        #expect(manager.extensionProcesses().map(\.pid) == [4242])
+
+        await manager.checkSizes()
+        #expect(manager.context(id, inSpace: spaceID) !== first, "the process went unmeasured between messages")
+        #expect(manager.extensionProcesses().isEmpty, "a cycled context kept its old process")
+        manager.tearDown()
+    }
+
     // MARK: - Helpers
 
     final class Counter {

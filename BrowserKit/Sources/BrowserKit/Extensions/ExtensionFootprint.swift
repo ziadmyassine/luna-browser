@@ -1,26 +1,24 @@
 import Darwin
 import Foundation
+import os
 import WebKit
 
-/// The two readings behind the extension size cap: which process runs a
-/// context's background, and how much memory that process holds.
-///
-/// ponytail: a shared `ProcessFootprint` is being added under Diagnostics;
-/// `bytes(of:)` belongs there once it lands. The pid comes through private
-/// WebKit API, so a WebKit without it turns the cap off rather than failing.
+/// Where the size cap and the extension lifecycle say what they did:
+/// `log show --predicate 'subsystem == "dev.novapps.luna" AND category == "extensions"'`.
+let extensionLog = Logger(subsystem: "dev.novapps.luna", category: "extensions")
+
+/// One process running extension backgrounds, for the size cap and the
+/// memory log.
+public struct ExtensionProcess: Equatable, Sendable {
+    public let pid: pid_t
+    public let extensionIDs: [String]
+    public let spaceID: UUID
+}
+
+/// Which process runs a context's background, through private WebKit API:
+/// a WebKit without it turns the size cap off rather than failing.
 @MainActor
 enum ExtensionFootprint {
-
-    /// `phys_footprint`, the figure Activity Monitor and footprint(1) show.
-    /// Nil once the process has gone; Luna has no sandbox, so any process of
-    /// the same user can be read.
-    nonisolated static func bytes(of pid: pid_t) -> UInt64? {
-        var info = rusage_info_v6()
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
-        }
-        return result == 0 ? info.ri_phys_footprint : nil
-    }
 
     /// Whether `pid` is still a WebKit page process: a remembered pid can
     /// have gone and been handed to something else.
@@ -51,7 +49,7 @@ enum ExtensionFootprint {
     private static func missing(_ what: String) -> pid_t? {
         if !hasLoggedMissing {
             hasLoggedMissing = true
-            NSLog("Luna: %@ is not in this WebKit; the extension size cap is off", what)
+            extensionLog.error("size cap off: \(what, privacy: .public) is not in this WebKit")
         }
         return nil
     }
