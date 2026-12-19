@@ -114,6 +114,20 @@ final class BrowserSessionArchiveTests: XCTestCase {
         XCTAssertEqual(session.tab(id)?.groupID, group, "undo did not put the tab back where it was")
     }
 
+    /// Closing a folder's last tab takes the folder too. The tab's archived
+    /// row has to reach the disk all the same, or it is open again at the
+    /// next launch, outside any folder.
+    func testTheLastTabClosedOutOfAFolderStaysClosedAfterARelaunch() async throws {
+        let (session, id, _) = try await sessionWithATabClosedOutOfAFolder(kind: .today)
+        await session.writeChain?.value
+        let store = try BrowserStore(path: directory.appending(path: "luna.sqlite"))
+        let row = try await store.tabs(inSpace: session.activeSpaceID, includeArchived: true).first { $0.id == id }
+        XCTAssertNotNil(row?.archivedAt, "the closed tab is open on disk")
+        let relaunched = try await BrowserSession.restored(store: store)
+        XCTAssertNil(relaunched.tab(id), "the closed tab came back open after a relaunch")
+        XCTAssertNotNil(relaunched.archived.first { $0.id == id }, "the closed tab is missing from the archive")
+    }
+
     // MARK: - Archived on an earlier launch
 
     /// A store holding one tab archived on an earlier launch, in a second Space,

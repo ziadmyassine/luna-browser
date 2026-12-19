@@ -87,6 +87,30 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertNotNil(session.tab(users))
     }
 
+    /// A tab the agent closed stays closed across a quit. Its folder went
+    /// with it, and the archived row was written after the folder's delete,
+    /// naming a folder no longer on disk: the write failed on the foreign key
+    /// and the row stayed open, so every relaunch brought the page back as a
+    /// loose tab in the Space.
+    func testATabTheClientClosedDoesNotComeBackAfterARelaunch() async throws {
+        let session = try await session()
+        let service = makeService(session)
+        let opened = await service.perform(ControlCall(.openTab(URL(string: "about:blank"))), client)
+        XCTAssertFalse(opened.isError, text(opened))
+        let id = try XCTUnwrap(session.groups.first { $0.name == "Example Agent" }.flatMap {
+            session.members(ofGroup: $0.id).first?.id
+        })
+        let closed = await service.perform(ControlCall(tab: service.number(id), .closeTab), client)
+        XCTAssertFalse(closed.isError, text(closed))
+        await session.persist()
+        session.tearDown()
+
+        let relaunched = try await BrowserSession.restored(store: BrowserStore(path: directory.appending(path: "luna.sqlite")))
+        defer { relaunched.tearDown() }
+        XCTAssertNil(relaunched.tab(id), "the closed tab came back open after a relaunch")
+        XCTAssertFalse(relaunched.groups.contains { $0.name == "Example Agent" }, "the emptied folder came back")
+    }
+
     /// Two sessions of one app are two agents: a folder each, called by the
     /// session's name, numbered while a session has none, and following the
     /// name until the user renames the folder themselves.

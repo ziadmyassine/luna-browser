@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-19
+
+- **Closed tabs stay closed after a relaunch**: closing the last tab in a folder, which is what happens each time an agent closes its tab in its own folder, left the tab open on disk, so it came back as a loose tab in the Space every time Luna started. It now goes to the archive like any other closed tab.
+
 ## 0.4.9 — 2026-12-19
 
 ### 2026-12-19
