@@ -20,8 +20,12 @@ struct NativeHostPipeTests {
     }
 
     /// Stopped while the host still runs: nothing more reaches it, at once.
+    /// The host is `tee`, which complains that the origin argument is no file
+    /// and goes on copying its input until that closes. `cat` read the origin
+    /// as a file, exited at once, and on a slow CI runner had gone before the
+    /// first write.
     @Test func writesAfterStopThrow() throws {
-        let pipe = NativeHostPipe(program: URL(filePath: "/bin/cat"), origin: "chrome-extension://stopped/")
+        let pipe = NativeHostPipe(program: URL(filePath: "/usr/bin/tee"), origin: "chrome-extension://stopped/")
         try pipe.start()
         try pipe.write(["word": "first"])
         pipe.stop()
