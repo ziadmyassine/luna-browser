@@ -17,10 +17,13 @@ extension BrowserSession {
     /// already queued, then takes the Spaces and tabs back from the store.
     func applyRemote(_ changes: SyncChangeSet, isFirstFetch: Bool = false) async throws {
         let (incoming, sendBack) = laidOverThisMac(changes)
+        let keep = Set(sendBack.filter(keepsStoredSession).map(\.id))
         var (snapshot, overtaken) = try await onWriteChain { store in
             try await store.applyRemote(incoming, isFirstFetch: isFirstFetch)
             // An ordinary write, so the triggers send the answer back up.
-            for tab in sendBack { try await store.upsert(tab) }
+            for tab in sendBack {
+                try await store.upsert(tab, keepingStoredInteractionState: keep.contains(tab.id))
+            }
             let snapshot = try await SyncSnapshot(store)
             // Every Mac demotes the same Favorites (`demotingExtraFavorites`), so
             // the demotion goes in as a remote change and is not sent back.
