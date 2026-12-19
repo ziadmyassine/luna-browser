@@ -92,7 +92,6 @@ extension BrowserSession {
         tab.archivedAt = Date()
         forget(id)
         persistAll(list.remove(id))
-        dropGroupIfEmptied(tab.groupID)
         // §6.3's shelf is for pages. One of Luna's own is not a page you can
         // come back to, so its row goes rather than being kept for thirty days
         // — see `AutoArchive.isWorthArchiving`. Undo still reopens it: the
@@ -104,6 +103,10 @@ extension BrowserSession {
         } else {
             discard(id)
         }
+        // After the archived row, never before: written after its folder's
+        // delete, the row names a folder that is gone, fails its foreign key,
+        // and is left open on disk, so the tab is back at the next launch.
+        dropGroupIfEmptied(tab.groupID)
         releaseTab(id, inSpace: tab.spaceID) {
             successor ?? self.recentTabs.first { self.list.tab($0)?.spaceID == tab.spaceID }
         }
