@@ -7,6 +7,8 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-19
 
+- **Password managers use less memory**: Luna opened an extension's popup out of sight whenever the extension asked which of its pages were open, which Bitwarden and 1Password do as they start, and never closed it. That kept their background process running between wakes and growing each minute. The popup now opens only when you click its button. Measured with copies of Bitwarden and 1Password in two Spaces for 10 minutes: 931 MB on average before, 389 MB after.
+- **Extensions keep working in open tabs after a restart**: when Luna restarted an extension's background to free memory, the extension stopped answering in tabs that were already open until they were reloaded. Luna now leaves an extension running while it is active in a tab you have loaded, and restarts it once that tab is closed or asleep.
 - **Closed tabs stay closed after a relaunch**: closing the last tab in a folder, which is what happens each time an agent closes its tab in its own folder, left the tab open on disk, so it came back as a loose tab in the Space every time Luna started. It now goes to the archive like any other closed tab.
 
 ## 0.4.9 — 2026-12-19

@@ -282,9 +282,14 @@ extension ExtensionHost {
         return pages
     }
 
+    /// Asked of the UI: an action's `popupWebView` loads the popup when first
+    /// read (WKWebExtensionAction.h), so reading it to learn whether one is open
+    /// put every asking extension's popup up unseen, for good. Bitwarden asks
+    /// for its contexts as its worker starts; its popup held about 140 MB and
+    /// kept its process from ending between wakes, each wake adding to it.
+    /// A popup on screen already has its web view, so reading that one is free.
     func openPopupURL(of context: WKWebExtensionContext) -> URL? {
-        let actions = [context.action(for: nil)] + snapshot.tabs.compactMap { tabAdapter($0) }.map { context.action(for: $0) }
-        return actions.lazy.compactMap { $0?.popupWebView?.url }.first
+        ui?.shownPopup(extensionID: context.uniqueIdentifier, spaceID: spaceID)?.popupWebView?.url
     }
 
     /// `runtime.getContexts`: its worker, its popup while it is up, its pages

@@ -233,14 +233,39 @@ public final class ExtensionHost: NSObject {
 
     /// Unloads and attaches again, which ends its background process. A
     /// persistent page is started again, as at load; any other waits for WebKit.
-    func cycle(_ id: String) async {
-        guard let entry = loaded[id] else { return }
+    /// Returns whether it was cycled.
+    ///
+    /// Not while a live tab here shows a page the extension put content in.
+    /// In pages already open WebKit gives the new context the content world of
+    /// the one it replaced and runs its content scripts there again, where
+    /// they find what their first run left and stop, while that run's calls
+    /// into the extension are never answered, so the extension goes dead in
+    /// that tab until it is reloaded.
+    @discardableResult
+    func cycle(_ id: String) async -> Bool {
+        guard let entry = loaded[id] else { return false }
+        if let context = contexts[id], hasContentInLiveTab(context) {
+            let space = spaceID
+            extensionLog.notice("\(id, privacy: .public) left loaded in Space \(space, privacy: .public): it has content in a live tab")
+            return false
+        }
         do {
             let context = try await attach(id, from: entry.directory, grants: entry.grants)
             if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
         } catch {
             let space = spaceID, why = error.localizedDescription
             extensionLog.error("\(id, privacy: .public) did not load again in Space \(space, privacy: .public): \(why, privacy: .public)")
+        }
+        return true
+    }
+
+    /// A hibernated tab does not count: its page loads afresh when it wakes,
+    /// and the content scripts with it.
+    private func hasContentInLiveTab(_ context: WKWebExtensionContext) -> Bool {
+        guard context.hasInjectedContent, let browser else { return false }
+        return browser.extensionTabs(inSpace: spaceID).contains { tab in
+            guard let url = browser.controller(for: tab.id)?.webView?.url else { return false }
+            return context.hasInjectedContent(for: url)
         }
     }
 
