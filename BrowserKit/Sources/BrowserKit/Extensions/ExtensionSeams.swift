@@ -31,6 +31,11 @@ public protocol ExtensionUI: AnyObject {
     func extensionActionDidUpdate(_ action: WKWebExtension.Action, extensionID: String, spaceID: UUID)
     /// WebKit has built the popup's web view and wants it on screen.
     func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws
+    /// The action whose popup is on screen for this extension in `spaceID`,
+    /// if one is. The host asks this rather than reading an action's
+    /// `popupWebView`, which loads the popup on first access
+    /// (WKWebExtensionAction.h).
+    func shownPopup(extensionID: String, spaceID: UUID) -> WKWebExtension.Action?
     /// An extension asked at runtime for more than it was granted. Returns
     /// what the user allowed, in the prompt's own strings.
     func promptForAccess(_ prompt: ExtensionPermissionPrompt) async -> Set<String>

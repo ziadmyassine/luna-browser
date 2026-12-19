@@ -354,9 +354,10 @@ extension ExtensionManager {
 
     /// Sends extension backgrounds away so macOS gets their memory back. Under
     /// critical pressure every Space's; under a warning only those of Spaces
-    /// with no live tab, where nothing is using them. A persistent page, and
-    /// an extension whose popup is open, are left running. The tab lifecycle
-    /// calls this from its own pressure handler.
+    /// with no live tab, where nothing is using them. A persistent page, an
+    /// extension whose popup is open and one with content in a live tab
+    /// (`ExtensionHost.cycle`) are left running. The tab lifecycle calls this
+    /// from its own pressure handler.
     public func relieve(_ pressure: MemoryPressure) async {
         let spaces: [ExtensionHost]
         switch pressure {
@@ -370,8 +371,7 @@ extension ExtensionManager {
             where !context.webExtension.hasPersistentBackgroundContent && host.openPopupURL(of: context) == nil {
                 // Spaced as `start` spaces loads (§4).
                 if cycled > 0 { try? await Task.sleep(for: Self.launchStagger) }
-                await host.cycle(id)
-                cycled += 1
+                if await host.cycle(id) { cycled += 1 }
             }
         }
         let level = String(describing: pressure)
@@ -398,10 +398,10 @@ extension ExtensionManager {
             guard let host = hosts[process.spaceID], let bytes = footprint(process.pid), bytes > Self.footprintCap else { continue }
             for id in process.extensionIDs {
                 let space = process.spaceID, pid = process.pid, megabytes = bytes >> 20
+                guard await host.cycle(id) else { continue }
                 extensionLog.notice(
-                    "size cap: cycling \(id, privacy: .public), process \(pid) holds \(megabytes) MB, Space \(space, privacy: .public)"
+                    "size cap: cycled \(id, privacy: .public), process \(pid) held \(megabytes) MB, Space \(space, privacy: .public)"
                 )
-                await host.cycle(id)
             }
         }
     }

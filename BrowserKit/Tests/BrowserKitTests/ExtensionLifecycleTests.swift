@@ -178,6 +178,91 @@ struct ExtensionLifecycleTests {
 
     // MARK: - Helpers
 
+    /// WebKit gives a context loaded again the content world of the one it
+    /// replaced, in pages that were open, and runs its content scripts there
+    /// again: they find what their first run left and stop, while that run's
+    /// calls into the extension go unanswered for good. So a context with
+    /// content in a live tab is left loaded; once the tab is gone it is cycled.
+    @Test func aContextWithContentInALiveTabIsNotCycled() async throws {
+        let (store, spaceID) = try await makeTemporaryStoreWithSpace()
+        let manager = ExtensionManager(store: store, library: ExtensionLibrary(root: temporaryDirectory()))
+        let dataStore = WKWebsiteDataStore(forIdentifier: UUID())
+        let controller = manager.controller(forSpace: spaceID, dataStore: dataStore)
+        let request = try await manager.prepareInstall(from: try Self.contentFixture())
+        try await manager.install(request, granting: request.grantingEverything, inSpace: spaceID)
+
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = dataStore
+        configuration.webExtensionController = controller
+        let tab = TabController(id: UUID(), dataStore: dataStore, webExtensionController: controller)
+        let page = tab.activate(with: configuration)
+        page.loadHTMLString("<p>open</p>", baseURL: URL(string: "https://example.com/")!)
+        let browser = OneLiveTabBrowser(space: spaceID, live: tab, url: URL(string: "https://example.com/")!)
+        manager.browser = browser
+        let probe = { () async -> String? in
+            let ask = "delete document.documentElement.dataset.storage; document.dispatchEvent(new Event('luna-probe')); 0"
+            _ = try? await page.evaluateJavaScript(ask)
+            for _ in 0 ..< 50 {
+                let answer = try? await page.evaluateJavaScript("document.documentElement.dataset.storage || null") as? String
+                if let answer { return answer }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return nil
+        }
+        let started = "document.documentElement.dataset.started || null"
+        for _ in 0 ..< 100 where (try? await page.evaluateJavaScript(started) as? String) == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(await probe() == "ok", "the content script reaches the extension")
+        let before = manager.context(request.id, inSpace: spaceID)
+
+        await manager.relieve(.critical)
+        manager.footprint = { _ in 4 << 30 }
+        manager.backgroundPID = { _ in 1 }
+        _ = manager.extensionProcesses()
+        await manager.checkSizes()
+        #expect(manager.context(request.id, inSpace: spaceID) === before)
+        #expect(await probe() == "ok", "the content script in the open page still reaches the extension")
+
+        browser.live = nil
+        await manager.relieve(.critical)
+        #expect(manager.context(request.id, inSpace: spaceID) !== before)
+        manager.tearDown()
+    }
+
+    /// A worker, and a content script for example.com that answers a page
+    /// event by writing to the extension's storage and reading it back.
+    static func contentFixture() throws -> URL {
+        let folder = temporaryDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+        {
+          "manifest_version": 3,
+          "name": "Luna Content Fixture",
+          "version": "1.0",
+          "background": { "service_worker": "background.js" },
+          "permissions": ["storage"],
+          "host_permissions": ["https://example.com/*"],
+          "content_scripts": [{ "matches": ["https://example.com/*"], "js": ["content.js"] }]
+        }
+        """.utf8).write(to: folder.appending(path: "manifest.json"))
+        try Data("chrome.runtime.onInstalled.addListener(() => {});\n".utf8).write(to: folder.appending(path: "background.js"))
+        try Data("""
+        (() => {
+          if (self.started) return;
+          self.started = true;
+          const root = document.documentElement;
+          root.dataset.started = "yes";
+          document.addEventListener("luna-probe", () => {
+            chrome.storage.local.set({ at: Date.now() }).then(() => chrome.storage.local.get("at"))
+              .then((v) => { root.dataset.storage = typeof v.at === "number" ? "ok" : "empty"; },
+                (e) => { root.dataset.storage = e.message; });
+          });
+        })();
+        """.utf8).write(to: folder.appending(path: "content.js"))
+        return folder
+    }
+
     final class Counter {
         var count = 0
     }
@@ -243,10 +328,10 @@ private final class OneLiveTabBrowser: ExtensionBrowser {
     let tab: Tab
     var live: TabController?
 
-    init(space: UUID) {
+    init(space: UUID, live: TabController? = nil, url: URL = URL(string: "about:blank")!) {
         self.space = space
-        tab = Tab(spaceID: space, url: URL(string: "about:blank")!)
-        live = TabController(id: tab.id, dataStore: .nonPersistent())
+        tab = Tab(spaceID: space, url: url)
+        self.live = live ?? TabController(id: tab.id, dataStore: .nonPersistent())
     }
 
     func extensionWindows(inSpace space: UUID) -> (ids: [UUID], focused: UUID?) { ([], nil) }

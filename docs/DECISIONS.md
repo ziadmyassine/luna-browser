@@ -96,6 +96,7 @@ Sixteen questions, answered in one sitting. **Where this log contradicts an olde
 | **Keep Awake UI: a submenu, a cup mark and a hover card** (2026-12-19, design approved by Ziad: options 2 and 3) | Tab menu ▸ Keep Awake after Mute Site, and Keep Tab Awake… in View and the Command Bar. A cup in the trailing slot of a kept tab that is awake, the slot's lowest claim. A read-only card after 0.6 s on a row. Status text is computed when the menu or card opens; nothing in the list ticks. |
 | **Keep Awake never wakes a sleeping tab** (2026-12-19, Ziad) | The choice is stored and applies from the next time the tab is opened. |
 | **A kept-awake tab is not auto-archived** (2026-12-19, default taken in the PR) | `AutoArchive.idleTabs` exempts it, asleep or awake, while the keep-awake holds. |
+| **Shared extension controller waits for the shim fix's result** (2026-12-19, Ziad) | Whether extensions share one controller across Spaces (saves ~730 MB in a 2-Space harness, costs one password-manager sign-in for both Spaces and cross-Space tab visibility) is decided after the shim fix's measured result. |
 
 ## Section notes
 
