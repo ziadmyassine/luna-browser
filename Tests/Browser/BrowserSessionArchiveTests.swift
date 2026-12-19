@@ -113,4 +113,58 @@ final class BrowserSessionArchiveTests: XCTestCase {
         session.reopenLastArchived()
         XCTAssertEqual(session.tab(id)?.groupID, group, "undo did not put the tab back where it was")
     }
+
+    // MARK: - Archived on an earlier launch
+
+    /// A store holding one tab archived on an earlier launch, in a second Space,
+    /// carrying a session blob.
+    private func storeWithATabArchivedLastLaunch() async throws -> (BrowserStore, tab: UUID, space: UUID) {
+        let store = try BrowserStore(path: directory.appending(path: "luna.sqlite"))
+        let earlier = try await BrowserSession.restored(store: store)
+        let space = try await earlier.createSpace(name: "Work")
+        await earlier.writeChain?.value
+        let tab = Tab(
+            spaceID: space.id,
+            kind: .today,
+            url: URL(string: "https://example.com/long-read")!,
+            archivedAt: Date(),
+            interactionState: Self.blob,
+            order: 0
+        )
+        try await store.upsert(tab)
+        return (store, tab.id, space.id)
+    }
+
+    private static let blob = Data("where the page was".utf8)
+
+    /// The archive keeps a month of closed tabs, and each one's back/forward
+    /// list rode along into memory at every launch: 814 rows carrying 20 MB on
+    /// one real profile, for tabs that are almost never reopened.
+    func testAnArchiveRestoredFromDiskLeavesTheSessionBlobsThere() async throws {
+        let (store, id, _) = try await storeWithATabArchivedLastLaunch()
+        let session = try await BrowserSession.restored(store: store)
+        let tab = try XCTUnwrap(session.archived.first { $0.id == id })
+        XCTAssertNil(tab.interactionState, "an archived tab's session was read into memory at launch")
+    }
+
+    /// And `⌘⇧T` still brings it back where it was left.
+    func testReopeningATabArchivedLastLaunchBringsItsSessionBack() async throws {
+        let (store, id, _) = try await storeWithATabArchivedLastLaunch()
+        let session = try await BrowserSession.restored(store: store)
+        session.unarchiveTab(id)
+        XCTAssertEqual(session.tab(id)?.interactionState, Self.blob, "a reopened tab lost its session")
+    }
+
+    /// An archived row written for some other reason, here its Space going,
+    /// must not write the session it never loaded back as nothing.
+    func testMovingATabArchivedLastLaunchLeavesItsSessionOnDisk() async throws {
+        let (store, id, space) = try await storeWithATabArchivedLastLaunch()
+        let session = try await BrowserSession.restored(store: store)
+        let refuge = try XCTUnwrap(session.spaces.first { $0.id != space }).id
+        try await session.deleteSpace(space, policy: .adopt(into: refuge))
+        await session.writeChain?.value
+        let row = try await store.tabs(inSpace: refuge, includeArchived: true).first { $0.id == id }
+        XCTAssertNotNil(row, "the archived tab did not move with its Space")
+        XCTAssertEqual(row?.interactionState, Self.blob, "moving the tab wiped its session on disk")
+    }
 }

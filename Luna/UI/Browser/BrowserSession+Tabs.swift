@@ -164,6 +164,8 @@ extension BrowserSession {
             // press from being let go — which is the state the user had just
             // finished putting it in.
             tab.interactionState = nil
+            // Cleared on purpose, so the write below clears it on disk too.
+            archivedSessionsOnDisk.remove(id)
             let wasKept = tab.kind.keepsTabWhenPageCloses
             tab.kind = .today
             tab.groupID = nil
@@ -354,6 +356,12 @@ extension BrowserSession {
     private func restoreArchived(_ tab: Tab, at index: Int?) {
         var restored = tab
         restored.archivedAt = nil
+        // Read now, before `activateTab` below makes the web view it is for.
+        // A failed read leaves the tab in the set, so the row keeps its session.
+        if keepsStoredSession(restored), let state = try? store.storedInteractionState(ofTab: tab.id) {
+            restored.interactionState = state
+            archivedSessionsOnDisk.remove(tab.id)
+        }
         // A Favorite can reach the archive by one route only — its Space was
         // deleted — and the Space it comes back to may have filled the twelve
         // since. Coming back as a pinned tab is the honest answer; silently
@@ -473,7 +481,15 @@ extension BrowserSession {
     /// here, so there is exactly one place that can forget to persist.
     func write(_ tab: Tab) {
         list.update(tab)
-        enqueue { store in try? await store.upsert(tab) }
+        let keep = keepsStoredSession(tab)
+        enqueue { store in try? await store.upsert(tab, keepingStoredInteractionState: keep) }
+    }
+
+    /// Whether a write of `tab` must leave the session on disk alone: an
+    /// archived tab restored without it has nil here, and writing that nil
+    /// back would wipe its back/forward list.
+    func keepsStoredSession(_ tab: Tab) -> Bool {
+        tab.interactionState == nil && archivedSessionsOnDisk.contains(tab.id)
     }
 
     /// Drops a tab's row for good — `write`'s counterpart for a tab that is not
@@ -485,8 +501,9 @@ extension BrowserSession {
 
     func persistAll(_ tabs: [Tab]) {
         guard !tabs.isEmpty else { return }
+        let keep = Set(tabs.filter(keepsStoredSession).map(\.id))
         enqueue { store in
-            for tab in tabs { try? await store.upsert(tab) }
+            for tab in tabs { try? await store.upsert(tab, keepingStoredInteractionState: keep.contains(tab.id)) }
         }
     }
 
@@ -494,9 +511,10 @@ extension BrowserSession {
     /// the loose tabs around them, so moving a tab renumbers both.
     func persistAll(_ writes: TabListWrites) {
         guard !writes.isEmpty else { return }
+        let keep = Set(writes.tabs.filter(keepsStoredSession).map(\.id))
         enqueue { store in
             for group in writes.groups { try? await store.upsert(group) }
-            for tab in writes.tabs { try? await store.upsert(tab) }
+            for tab in writes.tabs { try? await store.upsert(tab, keepingStoredInteractionState: keep.contains(tab.id)) }
         }
     }
 

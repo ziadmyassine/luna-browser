@@ -119,8 +119,58 @@ public actor BrowserStore {
         }
     }
 
+    /// A Space's tabs as a launch wants them: every row, but the archived ones
+    /// without their `interactionState`. The archive keeps a month of closed
+    /// tabs and is almost never reopened; their sessions were 20 MB of 814 rows
+    /// held in memory on one real profile. ``storedInteractionState(ofTab:)``
+    /// reads one back when it is.
+    public func tabsLeavingArchivedSessions(inSpace spaceID: UUID) async throws -> [Tab] {
+        try await pool.read { db in
+            // From the table's own columns rather than a written-out list, so a
+            // column added later is not silently dropped from every restore.
+            let columns = try db.columns(in: Tab.databaseTableName).map { column in
+                column.name == "interactionState"
+                    ? "CASE WHEN archivedAt IS NULL THEN interactionState END AS interactionState"
+                    : column.name.quotedDatabaseIdentifier
+            }
+            return try Tab.fetchAll(
+                db,
+                sql: """
+                SELECT \(columns.joined(separator: ", ")) FROM tabs
+                WHERE spaceID = ?
+                ORDER BY "order", createdAt
+                """,
+                arguments: [spaceID]
+            )
+        }
+    }
+
+    /// One tab's session as it is on disk.
+    ///
+    /// Synchronous because reopening a tab makes its web view on the spot, and
+    /// the session has to be in hand before it does. One row by primary key
+    /// from a WAL reader, which a writer does not block.
+    public nonisolated func storedInteractionState(ofTab id: UUID) throws -> Data? {
+        try pool.read { db in
+            try Data.fetchOne(db, sql: "SELECT interactionState FROM tabs WHERE id = ?", arguments: [id])
+        }
+    }
+
     public func upsert(_ tab: Tab) async throws {
         try await pool.write { db in try tab.upsert(db) }
+    }
+
+    /// - Parameter keepingStoredInteractionState: write every column but
+    ///   `interactionState`, for a tab read without it
+    ///   (``tabsLeavingArchivedSessions(inSpace:)``), whose nil means "not
+    ///   loaded" rather than "none".
+    public func upsert(_ tab: Tab, keepingStoredInteractionState: Bool) async throws {
+        guard keepingStoredInteractionState else { return try await upsert(tab) }
+        try await pool.write { db in
+            guard try tab.exists(db) else { return try tab.insert(db) }
+            let columns = try db.columns(in: Tab.databaseTableName).map(\.name).filter { $0 != "interactionState" }
+            try tab.update(db, columns: columns)
+        }
     }
 
     /// Persists a Space, refusing the one identifier WebKit cannot be handed (§3.1).
