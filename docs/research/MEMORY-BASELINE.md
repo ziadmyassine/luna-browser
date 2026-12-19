@@ -128,3 +128,33 @@ Reachable, part by part:
   `WebExtensionMessagePort.receiveMessage`: native messaging writes to a dead handle.
 - 2 WebContent crashes: `WorkerOrWorkletGlobalScope::vm()` null.
 - WebKit logs "tabsForWebExtensionContext: does not contain the active tab" for Luna.
+
+## After the fixes (2026-12-19)
+
+Same Mac, the owner's real session, one footprint sample a minute per process,
+attributed by bundle ID; extension hosts found as in §1. The same replay each run via
+Luna Control: launch, wake the Gmail tab at +3¾ min, open The Verge at +11 min for 2 min,
+17 min in all.
+
+| Launch + | 0.4.8 total | 0.4.8 ext. hosts | 0.4.9 total | 0.4.9 ext. hosts |
+|---|---|---|---|---|
+| 3 min | 1,400 MB | 1,255 MB | 1,256 MB | 1,125 MB |
+| 8 min | 2,769 MB | 1,854 MB | 1,853 MB | 1,083 MB |
+| 13 min | 3,866 MB | 2,619 MB | 1,898 MB | 1,151 MB |
+| 17 min | 2,933 MB | 2,016 MB | 1,893 MB | 1,144 MB |
+| 14–17 min | 2.8–3.7 GB | 1.9–2.8 GB | 1.82–1.89 GB | 1.07–1.15 GB |
+
+Baseline (0.4.7): ~3.5 GB at ~15 min, extension hosts ~2.5 GB.
+
+- 0.4.8 matched the baseline: its size cap never ran in the real app. It found an
+  extension's process only through `_backgroundWebView`, which WebKit had already
+  unloaded. The drop at +16 min is WebKit replacing a 1.2 GB host, as in §2. Fixed in
+  #282.
+- 0.4.9: the log shows Bitwarden (`nngceckbapebfimnlniiiahkandclblb`) cycled at
+  421–428 MB, about every 4 minutes per Space. Its hosts peak at 420–450 MB in the
+  samples, then a new one starts at ~280 MB.
+- From +7 min, 0.4.9's extension hosts stay at 1.06–1.17 GB while 0.4.8's grow to
+  2.76 GB; at +14–17 min the total is 1.8–1.9 GB against 2.8–3.7 GB.
+
+Not exercised by this replay: memory pressure (none occurred, so the adaptive tight
+policy is untested here) and filter-list updates (none were due).
