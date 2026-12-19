@@ -70,7 +70,7 @@ final class FileProgressPublisherTests: XCTestCase {
         try XCTUnwrap(watcher.seen).cancel()
         try await until { item.state != .inProgress }
         XCTAssertEqual(item.state, .cancelled)
-        XCTAssertTrue(watcher.unpublished, "a cancelled download stayed in Finder")
+        try await until { watcher.unpublished } // a cancelled download stayed in Finder
     }
 
     func testFinishedOrFailedUnpublishes() async throws {
@@ -83,8 +83,8 @@ final class FileProgressPublisherTests: XCTestCase {
         let finished = try await start(server.url, with: manager)
         try await until { finished.state != .inProgress }
         XCTAssertEqual(finished.state, .finished)
-        XCTAssertNotNil(finishing.seen, "the download was never published")
-        XCTAssertTrue(finishing.unpublished, "a finished download stayed in Finder")
+        try await until { finishing.seen != nil } // the download was never published
+        try await until { finishing.unpublished } // a finished download stayed in Finder
         removeSubscribers()
 
         let dropping = try DownloadTestServer()
@@ -95,8 +95,8 @@ final class FileProgressPublisherTests: XCTestCase {
         let failed = try await start(dropping.url, with: manager)
         try await until { failed.state != .inProgress }
         guard case .failed = failed.state else { return XCTFail("expected a failure, got \(failed.state)") }
-        XCTAssertNotNil(failing.seen, "the download was never published")
-        XCTAssertTrue(failing.unpublished, "a failed download stayed in Finder")
+        try await until { failing.seen != nil } // the download was never published
+        try await until { failing.unpublished } // a failed download stayed in Finder
     }
 
     // MARK: - Helpers
@@ -108,6 +108,11 @@ final class FileProgressPublisherTests: XCTestCase {
         var unpublished = false
     }
 
+    /// Foundation tells a subscriber about a publish and an unpublish
+    /// asynchronously, about 20 ms after the call returns even in this
+    /// process, so a test waits for what it hears rather than reading it the
+    /// moment the download's state changes. Read at once, a loaded machine
+    /// failed with a download that had already been unpublished.
     private func watch() -> Watcher {
         let watcher = Watcher()
         let subscriber = Progress.addSubscriber(forFileURL: directory) { progress in
