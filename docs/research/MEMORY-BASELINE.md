@@ -152,7 +152,7 @@ Baseline (0.4.7): ~3.5 GB at ~15 min, extension hosts ~2.5 GB.
   #282.
 - 0.4.9: the log shows Bitwarden (`nngceckbapebfimnlniiiahkandclblb`) cycled at
   421–428 MB, about every 4 minutes per Space. Its hosts peak at 420–450 MB in the
-  samples, then a new one starts at ~280 MB.
+  samples, then a new one is first sampled at 260–330 MB.
 - From +7 min, 0.4.9's extension hosts stay at 1.06–1.17 GB while 0.4.8's grow to
   2.76 GB; at +14–17 min the total is 1.8–1.9 GB against 2.8–3.7 GB.
 
