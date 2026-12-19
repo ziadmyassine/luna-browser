@@ -16,13 +16,26 @@ struct WebViewSpareTests {
         }
     }
 
+    /// The spare and `keepsSpare` are one per process, and the package's
+    /// other suites run beside this one, building views in Spaces of their
+    /// own. With the switch left on across a wait, a view built there had the
+    /// spare rebuilt for that Space two seconds later. On CI the first empty
+    /// document took up to 20 s, so the tab here got a new view instead of
+    /// the spare. The switch is on only while the spare is built: nothing
+    /// else on the main actor runs in between, and taking the spare does not
+    /// read it.
+    private func buildSpare(for store: WKWebsiteDataStore) throws -> WKWebView {
+        WebViewFactory.keepsSpare = true
+        defer { WebViewFactory.keepsSpare = false }
+        WebViewFactory.prepareSpare(dataStore: store, webExtensionController: nil)
+        return try #require(WebViewFactory.spareWebView)
+    }
+
     @Test("a tab in the spare's Space gets the spare, with nothing in its back list")
     func tabTakesTheSpare() async throws {
-        WebViewFactory.keepsSpare = true
-        defer { WebViewFactory.keepsSpare = false; WebViewFactory.dropSpare() }
+        defer { WebViewFactory.dropSpare() }
         let store = WKWebsiteDataStore.nonPersistent()
-        WebViewFactory.prepareSpare(dataStore: store, webExtensionController: nil)
-        let spare = try #require(WebViewFactory.spareWebView)
+        let spare = try buildSpare(for: store)
         await settle { !spare.isLoading }
 
         let tab = TabController(id: UUID(), dataStore: store)
@@ -38,11 +51,9 @@ struct WebViewSpareTests {
     /// as a page already there, and the tab stayed empty.
     @Test("a tab woken with only its address loads that address into the spare")
     func wokenTabLoadsIntoTheSpare() async throws {
-        WebViewFactory.keepsSpare = true
-        defer { WebViewFactory.keepsSpare = false; WebViewFactory.dropSpare() }
+        defer { WebViewFactory.dropSpare() }
         let store = WKWebsiteDataStore.nonPersistent()
-        WebViewFactory.prepareSpare(dataStore: store, webExtensionController: nil)
-        let spare = try #require(WebViewFactory.spareWebView)
+        let spare = try buildSpare(for: store)
         await settle { !spare.isLoading }
 
         let page = URL(string: "about:blank#typed")!
@@ -59,11 +70,9 @@ struct WebViewSpareTests {
 
     @Test("a tab in another Space builds its own, and the spare stays")
     func otherSpaceBuildsItsOwn() async throws {
-        WebViewFactory.keepsSpare = true
-        defer { WebViewFactory.keepsSpare = false; WebViewFactory.dropSpare() }
+        defer { WebViewFactory.dropSpare() }
         let mine = WKWebsiteDataStore.nonPersistent()
-        WebViewFactory.prepareSpare(dataStore: mine, webExtensionController: nil)
-        let spare = try #require(WebViewFactory.spareWebView)
+        let spare = try buildSpare(for: mine)
         await settle { !spare.isLoading }
 
         let theirs = WebViewFactory.makeWebView(dataStore: .nonPersistent())
