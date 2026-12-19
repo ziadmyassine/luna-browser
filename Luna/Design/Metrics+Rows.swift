@@ -18,4 +18,15 @@ extension Tokens.Metric {
     /// An SF Symbol rises by this and by however far its ink sits below its
     /// box's middle (`SymbolInk`).
     static let rowIconLift: CGFloat = 1
+
+    // MARK: - The tab card (approved mockup, option 3, 2026-12-18)
+
+    /// The card beside the sidebar: as wide as a sidebar at its default
+    /// width, so it reads as a row lifted out of the list.
+    static let tabCardWidth = sidebarWidth.default
+    /// How far the host line rises into the title's row, so the two read as
+    /// one block: the mockup's host sits 12 pt under a 38 pt row's top edge.
+    static let tabCardHostLift: CGFloat = 12
+    /// Space above and below the rule over the status line.
+    static let tabCardRuleGap: CGFloat = 4
 }

@@ -35,6 +35,10 @@ struct SidebarRowContent: Equatable {
         /// A Luna Control agent at work here: the rover while it works, a
         /// raised hand while it waits for the user. Clicking goes there.
         case agent(needsYou: Bool)
+        /// The user asked to keep this tab awake. A mark, not a button, and the
+        /// lowest claim on the slot: everything above wins it, and a hover
+        /// turns it into Close as on every row.
+        case keptAwake
     }
 
     /// What a tab row draws when the site has no favicon and the user has chosen no icon
@@ -69,6 +73,10 @@ struct SidebarRowContent: Equatable {
     var siteSettings: Bool = false
     /// A Luna Control folder's title and chevron, in its app's colour.
     var tint: NSColor?
+    /// Kept awake and awake (`BrowserSession.showsKeptAwakeMark`). Read out
+    /// with the title whatever the trailing slot is showing: VoiceOver does
+    /// not hover, and sound or an agent can hold the slot.
+    var keptAwake: Bool = false
 
     /// Whether a group is folded shut, on the row that folds it.
     enum Disclosure: Equatable { case expanded, collapsed }
@@ -215,7 +223,7 @@ final class SidebarRowView: NSView {
         iconIsSymbol = next.favicon == nil && emoji == nil
         icon.image?.isTemplate = next.favicon == nil && emoji == nil
         dot.isHidden = !next.hasUnread
-        setAccessibilityLabel(next.title)
+        setAccessibilityLabel(next.keptAwake ? String(localized: "\(next.title), kept awake") : next.title)
         applyDisclosure(next.disclosure)
         applyGlyphs()
         refreshInk()
@@ -237,42 +245,6 @@ final class SidebarRowView: NSView {
     /// The name field is up, over the title. The emoji field stands in the
     /// icon's slot instead and takes nothing from the glyphs.
     var isRenaming: Bool { !editor.isHidden && !isPickingEmoji }
-
-    private func applyTrailing(_ state: SidebarRowContent.Trailing) {
-        if state != .agent(needsYou: false) { trailing.showAstro(side: nil) }
-        switch state {
-        case .none:
-            trailing.isHidden = true
-        case let .audio(muted):
-            trailing.isHidden = false
-            trailing.configure(
-                symbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                label: muted ? "Unmute tab" : "Mute tab",
-                pointSize: Tokens.Metric.rowTrailingGlyph
-            )
-        case let .devices(camera):
-            trailing.isHidden = false
-            trailing.configure(
-                symbolName: camera ? "video.fill" : "mic.fill",
-                label: camera ? "Turn off the camera" : "Turn off the microphone",
-                pointSize: Tokens.Metric.rowTrailingGlyph
-            )
-        case .close:
-            trailing.isHidden = false
-            trailing.configure(
-                symbolName: "xmark",
-                label: "Close Tab",
-                pointSize: Tokens.Metric.rowTrailingGlyph
-            )
-        case let .agent(needsYou):
-            trailing.isHidden = false
-            let ink = Tokens.Metric.rowTrailingGlyph
-            if needsYou { trailing.configure(symbolName: "hand.raised.fill", label: "The agent needs you", pointSize: ink) } else {
-                trailing.configure(image: nil, label: "Astro is working here", pointSize: ink)
-                trailing.showAstro(side: Tokens.Metric.faviconSize + 2)
-            }
-        }
-    }
 
     // MARK: - Ink
 
@@ -358,7 +330,7 @@ final class SidebarRowView: NSView {
         // past the end of a short name to put the caret there is the gesture
         // every rename in every list has.
         if !editor.isHidden { return editor }
-        if !trailing.isHidden, trailing.frame.contains(local) { return trailing }
+        if !trailing.isHidden, content.trailing != .keptAwake, trailing.frame.contains(local) { return trailing }
         if !siteButton.isHidden, siteButton.frame.contains(local) { return siteButton }
         return self
     }
@@ -452,4 +424,55 @@ final class SidebarRowView: NSView {
         content.disclosure == nil ? 0 : Tokens.Metric.groupChevronSlot.width + Tokens.Metric.groupChevronGap
     }
 
+}
+
+// MARK: - The trailing slot, outside the class body for its length limit
+
+extension SidebarRowView {
+
+    private func applyTrailing(_ state: SidebarRowContent.Trailing) {
+        if state != .agent(needsYou: false) { trailing.showAstro(side: nil) }
+        switch state {
+        case .none:
+            trailing.isHidden = true
+        case .keptAwake:
+            trailing.isHidden = false
+            trailing.configure(
+                symbolName: TabMenu.keepAwakeSymbol,
+                label: String(localized: "Kept awake"),
+                pointSize: Tokens.Metric.rowTrailingGlyph
+            )
+            // The row says it instead (`SidebarRowContent.keptAwake`), so
+            // VoiceOver has no button to land on that does nothing.
+            trailing.setAccessibilityElement(false)
+        case let .audio(muted):
+            trailing.isHidden = false
+            trailing.configure(
+                symbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                label: muted ? "Unmute tab" : "Mute tab",
+                pointSize: Tokens.Metric.rowTrailingGlyph
+            )
+        case let .devices(camera):
+            trailing.isHidden = false
+            trailing.configure(
+                symbolName: camera ? "video.fill" : "mic.fill",
+                label: camera ? "Turn off the camera" : "Turn off the microphone",
+                pointSize: Tokens.Metric.rowTrailingGlyph
+            )
+        case .close:
+            trailing.isHidden = false
+            trailing.configure(
+                symbolName: "xmark",
+                label: "Close Tab",
+                pointSize: Tokens.Metric.rowTrailingGlyph
+            )
+        case let .agent(needsYou):
+            trailing.isHidden = false
+            let ink = Tokens.Metric.rowTrailingGlyph
+            if needsYou { trailing.configure(symbolName: "hand.raised.fill", label: "The agent needs you", pointSize: ink) } else {
+                trailing.configure(image: nil, label: "Astro is working here", pointSize: ink)
+                trailing.showAstro(side: Tokens.Metric.faviconSize + 2)
+            }
+        }
+    }
 }

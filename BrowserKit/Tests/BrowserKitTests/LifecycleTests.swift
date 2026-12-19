@@ -253,6 +253,19 @@ struct AutoArchiveTests {
         #expect(AutoArchive.idleTabs([playing, typing, idle], now: now, hours: 12, activity: activity) == [idle.id])
     }
 
+    /// A tab the user asked to keep awake is one they mean to come back to,
+    /// asleep or not; a keep-awake that has run out no longer says so.
+    @Test("a tab kept awake is never archived")
+    func keptAwakeTabsAreExempt() {
+        var always = tab(.today, hoursIdle: 99)
+        always.keepAwake = .always
+        var timed = tab(.today, hoursIdle: 99)
+        timed.keepAwake = .until(now.addingTimeInterval(60))
+        var lapsed = tab(.today, hoursIdle: 99)
+        lapsed.keepAwake = .until(now.addingTimeInterval(-60))
+        #expect(AutoArchive.idleTabs([always, timed, lapsed], now: now, hours: 12) == [lapsed.id])
+    }
+
     @Test("the choices run from 6 hours to 30 days, and never")
     func choicesIncludeWeekAndMonth() {
         #expect(AutoArchive.choices == [6, 12, 24, 7 * 24, 30 * 24, 0])

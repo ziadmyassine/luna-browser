@@ -319,7 +319,8 @@ struct BrowserCommand: Identifiable {
         undo, redo, cut, copy, paste, selectAll, find, findNext, findPrevious, useSelectionForFind,
         copyURL, copyMarkdown,
         toggleSidebar, toggleAgent, toggleFavorite, reloadPage, forceReloadPage, stopLoading, openBlockedPopup,
-        zoomIn, zoomOut, actualSize, pictureInPicture, muteAllTabs, unmuteAllTabs, reader, siteSettings, hideElements,
+        zoomIn, zoomOut, actualSize, pictureInPicture, muteAllTabs, unmuteAllTabs, keepTabAwake,
+        reader, siteSettings, hideElements,
         commentOnPage, exportComments, showDownloads,
         goBack, goForward, showHistory, clearHistory,
         showWebInspector, showJavaScriptConsole, showPageSource, startElementSelection, disableJavaScript, emptyCaches,
@@ -355,6 +356,11 @@ extension BrowserCommand {
     static let newFolder = BrowserCommand(
         "newFolder", "New Folder", #selector(AppDelegate.newTabFolder(_:)), [KeyBinding("n", [.command, .option])],
         symbol: "folder.badge.plus", keywords: ["new group", "tab group"]
+    )
+    /// The tab menu's Keep Awake submenu, popped up over the tab in front.
+    static let keepTabAwake = BrowserCommand(
+        "keepTabAwake", "Keep Tab Awake…", #selector(AppDelegate.keepActiveTabAwake(_:)),
+        symbol: TabMenu.keepAwakeSymbol, keywords: ["sleep", "hibernate", "memory", "keep alive"]
     )
     /// §3.2a's pop-out, from whichever address bar the window is showing.
     static let siteSettings = BrowserCommand(

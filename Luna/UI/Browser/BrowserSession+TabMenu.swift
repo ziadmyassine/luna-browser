@@ -198,6 +198,7 @@ extension BrowserSession {
             rename: { [weak self] name in self?.renameTab(id, to: name) },
             setIcon: { [weak self] symbol in self?.setIcon(symbol, forTab: id) },
             setMuted: { [weak self] muted in self?.setMuted(muted, tab: id) },
+            keepAwake: { [weak self] in self?.keepAwakeMenu(forTab: id) },
             close: { [weak self] in self?.closeTab(id) }
         )
     }

@@ -239,7 +239,7 @@ final class SidebarViewController: NSViewController, WindowScoped {
         )
         // §3.4a: before `show`, so the rows are configured against the current answer
         // rather than the one from before a mute landed.
-        list.mutedTabIDs = session.mutedTabIDs
+        (list.mutedTabIDs, list.keptAwakeTabIDs) = (session.mutedTabIDs, session.keptAwakeTabIDs)
         (list.controlledGroupIDs, list.workingTabs) = (session.controlledGroupIDs.union(session.astroWorkingGroups), session.controlledTabs)
         (list.controlBadges, list.controlFaces, list.astroTabs) = (session.controlBadges, session.controlFaces, session.astroWorkingTabs)
         list.needsYouTabs = session.controlNeedsYouTabs

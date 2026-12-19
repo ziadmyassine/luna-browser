@@ -162,6 +162,10 @@ extension Tokens {
         /// that precedes it; the §3.7 resize handle uses the same 0.10 s.
         static let hoverPeek = MotionSpec(0.15)
         static let hoverPeekDelay: TimeInterval = 0.10
+        /// How long the pointer rests on a row before the tab card stands
+        /// beside it. Long enough that sweeping down the list to a tab puts
+        /// up nothing on the rows passed over.
+        static let tabCardDelay: TimeInterval = 0.6
         /// §5: the popover auto-dismisses after 4 s, and hovering cancels the timer.
         static let downloadsAutoDismiss: TimeInterval = 4.0
 

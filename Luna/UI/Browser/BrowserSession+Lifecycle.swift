@@ -48,9 +48,6 @@ extension BrowserSession {
         clearUnreadFromBeforeTheRule()
     }
 
-    /// Keeps the tab awake, for good or until a time, or (nil) lets §19.2
-    /// have it again. Not on the undo stack. Its sleep time, for showing
-    /// beside it: `TabLifecycle.expectedSleep(of:in:)`.
     /// `chrome.tabs.discard`: as the sweep puts a tab to sleep, except a tab
     /// holding unsaved input, which it would lose.
     func discardForExtension(_ id: UUID) {
@@ -58,7 +55,12 @@ extension BrowserSession {
         discardController(id)
     }
 
+    /// Keeps the tab awake, for good or until a time, or (nil) lets §19.2
+    /// have it again. Not on the undo stack, and never wakes a tab that is
+    /// asleep: it applies from the next time the tab is opened. Its sleep
+    /// time, for showing beside it: `TabLifecycle.expectedSleep(of:in:)`.
     func setKeepAwake(_ keepAwake: KeepAwake?, tab id: UUID) {
+        TabLifecycle.forgetSleptForMemory(id, in: self)
         guard var tab = list.tab(id), tab.keepAwake != keepAwake else { return }
         tab.keepAwake = keepAwake
         write(tab)
@@ -154,6 +156,9 @@ final class TabLifecycle {
 
     /// Tabs whose page reported typed-but-unsubmitted input (§19.2).
     private var dirtyTabIDs: Set<UUID> = []
+    /// Kept-awake tabs a critical sweep put to sleep, so the Keep Awake menu
+    /// can say why. Dropped when the tab wakes or its keep-awake changes.
+    private var sleptForMemory: Set<UUID> = []
     /// Web views already carrying the form-watch script, so it is installed once.
     private var instrumented: Set<ObjectIdentifier> = []
     /// Which tab the last snapshot-on-blur was taken against.
@@ -224,6 +229,11 @@ final class TabLifecycle {
             now: now,
             pressure: pressure
         )
+        // A tab awake again has woken from whatever put it to sleep.
+        sleptForMemory.subtract(live.map(\.id))
+        if pressure == .critical {
+            sleptForMemory.formUnion(live.filter { doomed.contains($0.id) && $0.keepAwake?.holds(at: now) == true }.map(\.id))
+        }
         for id in doomed {
             if skipSnapshots {
                 hibernate(id)
@@ -232,6 +242,7 @@ final class TabLifecycle {
             }
         }
 
+        clearLapsedKeepAwake(now: now)
         archiveIdleTabs(now: now, activity: live)
 
         // The 30-day purge is not a per-minute job.
@@ -277,50 +288,8 @@ final class TabLifecycle {
         session.discardController(id)
         dirtyTabIDs.remove(id)
         leftAt[id] = nil
-    }
-
-    // MARK: - §6.3 auto-archive
-
-    /// One of `AutoArchive.choices`, set in Settings › General and re-read on
-    /// every pass.
-    static let autoArchiveHoursKey = "luna.autoArchiveHours"
-
-    static var autoArchiveHours: Double {
-        UserDefaults.standard.object(forKey: autoArchiveHoursKey) as? Double ?? AutoArchive.defaultHours
-    }
-
-    private func archiveIdleTabs(now: Date, activity: [TabActivity]) {
-        guard let session else { return }
-        let doomed = AutoArchive.idleTabs(
-            session.allTabs(includeArchived: false),
-            now: now,
-            hours: Self.autoArchiveHours,
-            excluding: session.activeTabID,
-            activity: activity
-        )
-        guard !doomed.isEmpty else { return }
-        // `closeTab` is §6.3's archive — same soft delete as ⌘W, so the row
-        // keeps its title, URL and favicon. The undo stack is the user's record
-        // of what they did, so a background sweep stays out of it.
-        session.undoManager.disableUndoRegistration()
-        for id in doomed { session.closeTab(id) }
-        session.undoManager.enableUndoRegistration()
-    }
-
-    private func purgeExpiredArchive(now: Date) {
-        guard let session else { return }
-        let expired = AutoArchive.expired(session.archived, now: now)
-        guard !expired.isEmpty else { return }
-        session.archived.removeAll { expired.contains($0.id) }
-        let store = session.store
-        let snapshots = snapshots
-        Task {
-            for id in expired {
-                try? await store.delete(tabID: id)
-                await snapshots.remove(id)
-            }
-        }
-        session.notifyChange()
+        // A kept tab's row loses its cup; nothing else here changes a row.
+        if sleptForMemory.contains(id) { session.notifyChange() }
     }
 
     // MARK: - §6.8 snapshots
@@ -460,6 +429,80 @@ final class TabLifecycle {
       post(typeof window.onbeforeunload === 'function');
     })();
     """
+}
+
+// MARK: - Keep awake and §6.3, outside the class body for its length limit
+
+extension TabLifecycle {
+
+    /// The profile the ordinary sweep is running, `relaxed` before the pass
+    /// is installed.
+    static func policy(in session: BrowserSession) -> HibernationPolicy {
+        installed[ObjectIdentifier(session)]?.policy ?? .relaxed
+    }
+
+    /// Whether the tab is asleep because critical pressure took it while it
+    /// was kept awake, the one case the keep-awake gives way to.
+    static func sleptForMemory(_ id: UUID, in session: BrowserSession) -> Bool {
+        installed[ObjectIdentifier(session)]?.sleptForMemory.contains(id) == true && session.controller(for: id) == nil
+    }
+
+    static func forgetSleptForMemory(_ id: UUID, in session: BrowserSession) {
+        installed[ObjectIdentifier(session)]?.sleptForMemory.remove(id)
+    }
+
+    /// A timed keep-awake that has run out is cleared, so the row's cup goes
+    /// on the next pass rather than on a timer of its own.
+    private func clearLapsedKeepAwake(now: Date) {
+        guard let session else { return }
+        for tab in session.allTabs(includeArchived: false) {
+            if let kept = tab.keepAwake, !kept.holds(at: now) { session.setKeepAwake(nil, tab: tab.id) }
+        }
+    }
+
+    // MARK: - §6.3 auto-archive
+
+    /// One of `AutoArchive.choices`, set in Settings › General and re-read on
+    /// every pass.
+    static let autoArchiveHoursKey = "luna.autoArchiveHours"
+
+    static var autoArchiveHours: Double {
+        UserDefaults.standard.object(forKey: autoArchiveHoursKey) as? Double ?? AutoArchive.defaultHours
+    }
+
+    private func archiveIdleTabs(now: Date, activity: [TabActivity]) {
+        guard let session else { return }
+        let doomed = AutoArchive.idleTabs(
+            session.allTabs(includeArchived: false),
+            now: now,
+            hours: Self.autoArchiveHours,
+            excluding: session.activeTabID,
+            activity: activity
+        )
+        guard !doomed.isEmpty else { return }
+        // `closeTab` is §6.3's archive — same soft delete as ⌘W, so the row
+        // keeps its title, URL and favicon. The undo stack is the user's record
+        // of what they did, so a background sweep stays out of it.
+        session.undoManager.disableUndoRegistration()
+        for id in doomed { session.closeTab(id) }
+        session.undoManager.enableUndoRegistration()
+    }
+
+    private func purgeExpiredArchive(now: Date) {
+        guard let session else { return }
+        let expired = AutoArchive.expired(session.archived, now: now)
+        guard !expired.isEmpty else { return }
+        session.archived.removeAll { expired.contains($0.id) }
+        let store = session.store
+        let snapshots = snapshots
+        Task {
+            for id in expired {
+                try? await store.delete(tabID: id)
+                await snapshots.remove(id)
+            }
+        }
+        session.notifyChange()
+    }
 }
 
 /// Holds the lifecycle pass weakly: `WKUserContentController` retains its
