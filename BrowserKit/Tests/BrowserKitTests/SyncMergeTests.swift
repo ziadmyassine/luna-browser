@@ -119,6 +119,16 @@ struct SyncMergeTests {
         #expect(merged.isDormant == local.isDormant)
     }
 
+    /// Keeping a tab awake is about this Mac's memory, so another Mac's record
+    /// never sets or clears it.
+    @Test func anIncomingTabKeepsThisMacsKeepAwake() {
+        var local = SyncSamples.tab
+        local.keepAwake = .always
+        let remote = SyncMapping.tab(from: SyncMapping.record(for: local, modifiedAt: now, stored: nil))!
+        #expect(remote.keepAwake == nil, "the record must not carry it")
+        #expect(SyncMerge.incoming(remote, over: local, isLive: false).tab.keepAwake == .always)
+    }
+
     // MARK: Favorites
 
     @Test func favoritesPastTwelveAreDemotedToPinnedByPositionThenCreation() {

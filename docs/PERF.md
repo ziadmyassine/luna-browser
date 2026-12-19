@@ -620,6 +620,8 @@ Return to loaded, in ms:
 **Tab switching.** A hibernated tab reloads its page, so §19.2's budget went from 4 live tabs
 to 8 and its idle threshold from 5 to 30 minutes, measured from when the tab was left. At
 the 808 MB measured for 6 live tabs, eight is about 1.1 GB, inside §19.1's 3.5 GB.
+Under memory pressure (from a macOS warning until it reports normal) the sweep goes back to
+3 live tabs and 5 minutes: `HibernationPolicy.tight`.
 
 ## §19.5 Instruments pass
 

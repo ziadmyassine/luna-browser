@@ -74,6 +74,21 @@ struct TabPersistenceTests {
         #expect(restored[0].pinnedURL == nil)
     }
 
+    /// A tab kept awake stays kept awake across a relaunch, both ways it can be.
+    @Test func keepAwakeSurvivesTheRoundTrip() async throws {
+        let (store, space) = try await storeWithSpace()
+        let until = Date(timeIntervalSince1970: 1_700_000_000)
+        let always = Tab(spaceID: space.id, url: URL(string: "https://always.example")!, keepAwake: .always)
+        let timed = Tab(spaceID: space.id, url: URL(string: "https://timed.example")!, keepAwake: .until(until))
+        let plain = Tab(spaceID: space.id, url: URL(string: "https://plain.example")!)
+        for tab in [always, timed, plain] { try await store.upsert(tab) }
+
+        let restored = try await store.tabs(inSpace: space.id, includeArchived: false)
+        #expect(restored.first { $0.id == always.id }?.keepAwake == .always)
+        #expect(restored.first { $0.id == timed.id }?.keepAwake == .until(until))
+        #expect(restored.first { $0.id == plain.id }?.keepAwake == nil)
+    }
+
     /// `upsert` is an update, not a second row — the sidebar writes on every title change.
     @Test func upsertReplacesRatherThanDuplicates() async throws {
         let (store, space) = try await storeWithSpace()

@@ -58,7 +58,8 @@ extension BrowserSession {
         controller.delegate = nil
     }
 
-    /// §19.2: the active tab plus the last seven stay awake, and so does
+    /// §19.2: the active tab and the most recent few stay awake (how many is
+    /// `HibernationPolicy.profile(after:)`'s answer), and so does
     /// anything making noise. Everything else loses its web view — and with it
     /// its WebContent process — while keeping its title, icon and blob.
     /// §19.2's budget, applied the moment a new web view is created.

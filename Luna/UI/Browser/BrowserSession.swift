@@ -342,9 +342,6 @@ final class BrowserSession {
     /// Serialises tab writes — see `enqueue` in `BrowserSession+Tabs.swift`.
     var writeChain: Task<Void, Never>?
 
-    /// §19.2: the active tab plus the last seven — `HibernationPolicy` has
-    /// why eight. Anything playing audio is exempt as well, checked live.
-    static let liveTabBudget = 8
     private static let activeSpaceKey = "luna.activeSpaceID"
     /// What a tab with no URL of its own opens, which is only a popup —
     /// `window.open()` with nothing to open. `about:blank` is what the web

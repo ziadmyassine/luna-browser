@@ -99,6 +99,87 @@ struct HibernationPolicyTests {
         let doomed = policy.tabsToHibernate(live: live, mru: [ids[0]], activeID: ids[0], now: now)
         #expect(doomed == [ids[1]])
     }
+
+    // MARK: - Adaptive profiles
+
+    @Test("the profiles are 8 tabs / 30 min while memory is free, 3 tabs / 5 min under pressure")
+    func profiles() {
+        #expect(HibernationPolicy.relaxed == HibernationPolicy(liveBudget: 8, idleThreshold: 30 * 60, pressureBudget: 3))
+        #expect(HibernationPolicy.tight == HibernationPolicy(liveBudget: 3, idleThreshold: 5 * 60, pressureBudget: 3))
+        #expect(HibernationPolicy.profile(after: .normal) == .relaxed)
+        #expect(HibernationPolicy.profile(after: .warning) == .tight)
+        #expect(HibernationPolicy.profile(after: .critical) == .tight)
+    }
+
+    /// The tab the brief names: fourth most recent, idle six minutes. A
+    /// warning makes the next ordinary sweep take it; `.normal` gives it back.
+    @Test("after a warning a tab idle 6 min outside MRU-3 sleeps; after .normal it is kept")
+    func adaptiveSweep() {
+        let (ids, live) = scenario(count: 4, idle: 6 * 60)
+        let tight = HibernationPolicy.profile(after: .warning)
+        #expect(tight.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now) == [ids[3]])
+        let relaxed = HibernationPolicy.profile(after: .normal)
+        #expect(relaxed.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now).isEmpty)
+    }
+
+    // MARK: - Keep awake
+
+    @Test("a kept-awake tab survives the idle sweep and a warning, but not critical pressure")
+    func keepAwakeExemption() {
+        var (ids, live) = scenario()
+        live[5].keepAwake = .always
+        live[4].keepAwake = .until(now.addingTimeInterval(60))
+        let normal = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)
+        #expect(normal.isEmpty)
+        let warning = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .warning)
+        #expect(Set(warning) == Set(ids[2...3]))
+        let critical = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .critical)
+        #expect(Set(critical) == Set(ids[1...]))
+    }
+
+    @Test("a keep-awake that has run out is no exemption")
+    func keepAwakeExpires() {
+        var (ids, live) = scenario()
+        live[5].keepAwake = .until(now.addingTimeInterval(-1))
+        #expect(Set(policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)) == Set(ids[4...]))
+    }
+
+    // MARK: - Expected sleep
+
+    @Test("no sleep time for the active, audible, typed-into, kept-awake, now-playing or in-budget tab")
+    func expectedSleepNil() {
+        var (ids, live) = scenario(audible: [4], dirty: [5])
+        func sleep(_ index: Int) -> Date? {
+            policy.expectedSleep(of: live[index], mru: ids, activeID: ids[0], now: now)
+        }
+        #expect(sleep(0) == nil, "active")
+        #expect(sleep(2) == nil, "inside the budget")
+        #expect(sleep(4) == nil, "audible")
+        #expect(sleep(5) == nil, "unsaved input")
+        live[4].isAudible = false
+        live[4].keepAwake = .always
+        #expect(sleep(4) == nil, "kept awake")
+        live[4].keepAwake = nil
+        live[4].holdsNowPlaying = true
+        #expect(sleep(4) == nil, "now playing")
+    }
+
+    @Test("an idle tab outside the budget sleeps at the threshold, or at once if it is past it")
+    func expectedSleepDate() {
+        let (ids, live) = scenario(idle: 60)
+        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(240))
+        let (lateIDs, lateLive) = scenario(idle: 600)
+        #expect(policy.expectedSleep(of: lateLive[5], mru: lateIDs, activeID: lateIDs[0], now: now) == now)
+    }
+
+    @Test("a keep-awake with an end sleeps at whichever is later: the end or the threshold")
+    func expectedSleepAfterKeepAwake() {
+        var (ids, live) = scenario(idle: 60)
+        live[5].keepAwake = .until(now.addingTimeInterval(3600))
+        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(3600))
+        live[5].keepAwake = .until(now.addingTimeInterval(10))
+        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(240))
+    }
 }
 
 @Suite("Auto-archive (§6.3)")
