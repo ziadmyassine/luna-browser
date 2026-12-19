@@ -15,6 +15,11 @@ let package = Package(
             name: "LunaPerf",
             dependencies: [.product(name: "BrowserKit", package: "BrowserKit")],
             swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
+            name: "LunaPerfTests",
+            dependencies: ["LunaPerf"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
         )
     ]
 )
