@@ -110,6 +110,9 @@ extension Tokens {
         static var agentBody: NSFont { .systemFont(ofSize: 13, weight: .regular) }
         static var agentStep: NSFont { .systemFont(ofSize: 12, weight: .regular) }
         static var rowTimestamp: NSFont { .monospacedDigitSystemFont(ofSize: 11, weight: .regular) }
+        /// The row's 13 pt with tabular digits, for the tab card's memory
+        /// figure, so "98 MB" and "640 MB" end on the same edge.
+        static var tabCardNumber: NSFont { .monospacedDigitSystemFont(ofSize: 13, weight: .regular) }
 
         /// The weight an SF Symbol has to be set at to draw the same stroke as
         /// the glyphs beside it.

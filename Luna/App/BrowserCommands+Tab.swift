@@ -38,11 +38,21 @@ extension AppDelegate {
     /// The folder submenu, popped up on its own over the tab it moves, and
     /// worked with the arrow keys like any menu.
     @objc func moveActiveTabToFolder(_ sender: Any?) {
-        guard let (window, tab) = frontTab, let menu = window.session.folderMenu(forTab: tab.id),
-              let content = window.controller.window?.contentView else { return }
-        let anchor = window.anchorForTab(tab.id)
+        guard let (window, tab) = frontTab, let menu = window.session.folderMenu(forTab: tab.id) else { return }
+        popUp(menu, overTab: tab.id, in: window)
+    }
+
+    /// The Keep Awake submenu, the same way.
+    @objc func keepActiveTabAwake(_ sender: Any?) {
+        guard let (window, tab) = frontTab, let menu = window.session.keepAwakeMenu(forTab: tab.id) else { return }
+        popUp(menu, overTab: tab.id, in: window)
+    }
+
+    private func popUp(_ menu: NSMenu, overTab id: UUID, in window: BrowserWindow) {
+        guard let content = window.controller.window?.contentView else { return }
+        let anchor = window.anchorForTab(id)
         let view = anchor ?? content
-        // Under the row it moves; with no row on screen, near the top of the
+        // Under the tab's row; with no row on screen, near the top of the
         // window, where the column or the bar would have put it.
         let point = anchor.map { NSPoint(x: $0.bounds.minX, y: $0.isFlipped ? $0.bounds.maxY : $0.bounds.minY) }
             ?? NSPoint(x: content.bounds.midX, y: content.bounds.maxY - content.bounds.height / 4)
@@ -69,6 +79,8 @@ extension AppDelegate {
             // Says which way the next press goes, as the tab menu does.
             let muted = tab.map { session.isMuted($0.id) } ?? false
             item.title = muted ? String(localized: "Unmute Site") : String(localized: "Mute Site")
+            return tab != nil
+        case #selector(keepActiveTabAwake(_:)):
             return tab != nil
         case #selector(moveActiveTabToFolder(_:)):
             return tab.map { $0.kind != .essential } ?? false

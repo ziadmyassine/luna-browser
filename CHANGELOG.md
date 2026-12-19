@@ -5,6 +5,11 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-19
+
+- **Keep a tab awake**: right-click a tab and choose Keep Awake to keep it loaded for 1 hour, 4 hours or always, so it does not reload when you go back to it. The submenu says when the tab goes to sleep ("Sleeps in 12 min") and how much memory it uses. A tab you keep awake shows a cup in the sidebar, and is not archived while it is kept. Choosing it for a tab that is already asleep does not reload it: it stays awake from the next time you open it. Also in View ▸ Keep Tab Awake… and the Command Bar. When the Mac runs out of memory, Luna can still put a kept tab to sleep, and the submenu says so.
+- **See a tab's memory and sleep time on hover**: rest the pointer on a tab in the sidebar for a moment and a card beside it shows the tab's site, when it goes to sleep, and how much memory it uses.
+
 ### 2026-12-18
 
 - **A leaking extension is restarted**: an extension whose background grows past 400 MB is restarted, and when the Mac runs short of memory Luna sends idle extensions away until they are needed. Bitwarden's background grew by about 50 MB a minute until it passed 1 GB.

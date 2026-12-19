@@ -42,6 +42,10 @@ enum TabMenu {
         /// Nil means "give the icon back to the site".
         var setIcon: (String?) -> Void
         var setMuted: (Bool) -> Void
+        /// The Keep Awake submenu, built when the menu opens so its status
+        /// line is current (`BrowserSession.keepAwakeMenu(forTab:)`). Nil
+        /// leaves the item out.
+        var keepAwake: (() -> NSMenu?)?
         var close: () -> Void
         /// Only §3.4's rows pass these — `BrowserSession.listTabMenuActions(for:)` —
         /// and nil when they would close nothing, so the item is left out.
@@ -121,6 +125,7 @@ enum TabMenu {
             symbol: isMuted ? "speaker.wave.2" : "speaker.slash",
             action: { actions.setMuted(!isMuted) }
         ))
+        if let keepAwake = actions.keepAwake?() { menu.addItem(keepAwakeItem(keepAwake)) }
         menu.addItem(.separator())
 
         let close = item(String(localized: "Close"), symbol: "xmark", action: actions.close)
@@ -140,6 +145,47 @@ enum TabMenu {
         if let below {
             menu.addItem(item(String(localized: "Close Tabs Below"), symbol: "arrow.down.to.line", action: below))
         }
+    }
+
+    // MARK: - Keep Awake
+
+    private static func keepAwakeItem(_ submenu: NSMenu) -> NSMenuItem {
+        let parent = NSMenuItem(title: String(localized: "Keep Awake"), action: nil, keyEquivalent: "")
+        parent.attributedTitle = SidebarMenu.label(symbol: keepAwakeSymbol, title: parent.title)
+        parent.submenu = submenu
+        return parent
+    }
+
+    /// The glyph on the menu item, the row's mark and the command.
+    static let keepAwakeSymbol = "cup.and.saucer"
+
+    /// When the tab sleeps, as a section header; what it uses, disabled; the
+    /// three lengths with the current one ticked; and the way out while it is
+    /// kept. Also popped up on its own by Keep Tab Awake….
+    ///
+    /// No glyphs on the lengths: they are values of one setting, and the tick
+    /// is what marks the one in force.
+    static func keepAwakeMenu(
+        status: String,
+        memory: String?,
+        current: KeepAwakeChoice?,
+        choose: @escaping (KeepAwakeChoice?) -> Void
+    ) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: status))
+        if let memory { menu.addItem(SidebarMenu.header(memory)) }
+        menu.addItem(.separator())
+        for choice in KeepAwakeChoice.allCases {
+            let item = SidebarMenu.item(title: choice.title) { choose(choice) }
+            item.state = choice == current ? .on : .off
+            menu.addItem(item)
+        }
+        if current != nil {
+            menu.addItem(.separator())
+            menu.addItem(SidebarMenu.item(title: String(localized: "Stop Keeping Awake")) { choose(nil) })
+        }
+        return menu
     }
 
     // MARK: - Items

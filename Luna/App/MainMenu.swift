@@ -247,7 +247,7 @@ enum MainMenu {
             [.separator()],
             items(.zoomIn), items(.zoomOut), items(.actualSize),
             [.separator()],
-            items(.pictureInPicture), items(.muteAllTabs), items(.unmuteAllTabs),
+            items(.pictureInPicture), items(.muteAllTabs), items(.unmuteAllTabs), items(.keepTabAwake),
             [.separator()],
             items(.reader), items(.siteSettings), items(.hideElements),
             [.separator()],

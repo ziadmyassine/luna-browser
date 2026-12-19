@@ -110,7 +110,7 @@ extension TabListController: NSTableViewDelegate {
         case .audio: onToggleMute?(id)
         case .devices: onStopDevices?(id)
         case .agent: onActivateTab?(id)
-        case .none: break
+        case .none, .keptAwake: break
         }
     }
 }

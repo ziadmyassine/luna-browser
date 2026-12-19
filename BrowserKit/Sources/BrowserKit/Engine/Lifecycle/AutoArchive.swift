@@ -40,7 +40,8 @@ public enum AutoArchive {
     /// the latter Favorites), anything already archived, Luna's own pages (see
     /// `isWorthArchiving`), and the tab the user is looking at, however long ago
     /// it was last marked active. Also anything in `activity` that
-    /// `TabActivity.mustStayOpen` says to keep — the rule hibernation uses.
+    /// `TabActivity.mustStayOpen` says to keep — the rule hibernation uses —
+    /// and a tab kept awake, asleep or not: the user said they want it.
     public static func idleTabs(
         _ tabs: [Tab],
         now: Date,
@@ -54,6 +55,7 @@ public enum AutoArchive {
         return tabs
             .filter { $0.kind == .today && $0.archivedAt == nil }
             .filter { $0.id != activeID && !kept.contains($0.id) && $0.lastActiveAt <= cutoff }
+            .filter { $0.keepAwake?.holds(at: now) != true }
             .filter(isWorthArchiving)
             .map(\.id)
     }
