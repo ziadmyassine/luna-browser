@@ -39,6 +39,15 @@ public final class ExtensionManager {
     private var hasCheckedSizes = false
     private var hosts: [UUID: ExtensionHost] = [:]
     private var installed: [String: Installed] = [:]
+    /// Spaces whose contexts wait for a window to show them. The same six
+    /// extensions on in two Spaces ran every background twice, one set in a
+    /// Space nobody had opened for days. Once shown a Space keeps them for the
+    /// session: unloading on a switch would restart each on the way back.
+    private var unshown: Set<UUID> = []
+    private var hasStarted = false
+    /// The last Space load queued. A Space shown while launch is still loading
+    /// waits its turn: loads close together failed some workers for good (§4).
+    private var spaceLoads: Task<Void, Never>?
 
     private struct Installed {
         var record: ExtensionRecord
@@ -99,13 +108,44 @@ public final class ExtensionManager {
             )
         }
         for space in spaces {
-            let host = host(forSpace: space.id, dataStore: space.dataStore, sharesSessions: space.sharesSessions)
-            for (id, entry) in installed.sorted(by: { $0.value.record.installedAt < $1.value.record.installedAt }) {
-                guard let row = entry.spaces[space.id], row.isEnabled else { continue }
-                await load(id, into: host, grants: row.grants)
-                try? await Task.sleep(for: Self.launchStagger)
-            }
+            _ = host(forSpace: space.id, dataStore: space.dataStore, sharesSessions: space.sharesSessions)
+            if !isShown(space.id) { unshown.insert(space.id) }
         }
+        hasStarted = true
+        for space in spaces where !unshown.contains(space.id) {
+            await queueLoad(ofSpace: space.id).value
+        }
+    }
+
+    @discardableResult
+    private func queueLoad(ofSpace spaceID: UUID) -> Task<Void, Never> {
+        let previous = spaceLoads
+        let next = Task {
+            await previous?.value
+            await loadEnabled(inSpace: spaceID)
+        }
+        spaceLoads = next
+        return next
+    }
+
+    /// Loads every extension on in `spaceID`, oldest install first, spaced out.
+    /// Rows are read as each load comes up, so one switched off meanwhile is
+    /// skipped and one a switch has already loaded is not loaded twice.
+    private func loadEnabled(inSpace spaceID: UUID) async {
+        let order = installed.sorted { $0.value.record.installedAt < $1.value.record.installedAt }.map(\.key)
+        for id in order {
+            guard let host = hosts[spaceID], host.contexts[id] == nil,
+                  let row = installed[id]?.spaces[spaceID], row.isEnabled else { continue }
+            await load(id, into: host, grants: row.grants)
+            try? await Task.sleep(for: Self.launchStagger)
+        }
+    }
+
+    /// A window stands in the Space. With no browser there are no windows to
+    /// wait for, and every Space counts as shown.
+    private func isShown(_ spaceID: UUID) -> Bool {
+        guard let browser else { return true }
+        return !browser.extensionWindows(inSpace: spaceID).ids.isEmpty
     }
 
     /// A Space made after `start`, or one brought back: it follows the Spaces
@@ -116,6 +156,7 @@ public final class ExtensionManager {
     /// first web view, because only `start` and a switch load contexts into one.
     public func addSpace(_ spaceID: UUID, dataStore: WKWebsiteDataStore, sharesSessions: Bool = false) async {
         _ = host(forSpace: spaceID, dataStore: dataStore, sharesSessions: sharesSessions)
+        if hasStarted, !isShown(spaceID) { unshown.insert(spaceID) }
         let missing = extensions.filter { info in
             let rows = installed[info.id]?.spaces ?? [:]
             return rows[spaceID] == nil && (rows.isEmpty || rows.values.contains(where: \.isEnabled))
@@ -129,6 +170,7 @@ public final class ExtensionManager {
     /// A Space is being deleted: its contexts go, and so does the extension
     /// storage under its controller. Its database rows cascade with the Space.
     public func removeSpace(_ spaceID: UUID) async {
+        unshown.remove(spaceID)
         guard let host = hosts.removeValue(forKey: spaceID) else { return }
         host.tearDown()
         await host.removeStoredData(of: nil)
@@ -143,9 +185,18 @@ public final class ExtensionManager {
         for host in hosts.values { host.tearDown() }
     }
 
-    /// The browser's windows or tabs changed shape.
+    /// The browser's windows or tabs changed shape. A Space a window has just
+    /// come to starts its extensions, after the switch is on screen.
     public func sync() {
         for host in hosts.values { host.sync() }
+        for spaceID in unshown where isShown(spaceID) {
+            unshown.remove(spaceID)
+            let load = queueLoad(ofSpace: spaceID)
+            Task {
+                await load.value
+                ui?.extensionsDidLoad(inSpace: spaceID)
+            }
+        }
     }
 
     public func tabDidChange(_ id: UUID, state: TabState) {
@@ -246,7 +297,7 @@ public final class ExtensionManager {
         // One Space at a time, spaced as `start` spaces them: loads close
         // together failed some workers for good (§4).
         var loaded = 0
-        for (space, row) in entry.spaces where row.isEnabled {
+        for (space, row) in entry.spaces where row.isEnabled && !unshown.contains(space) {
             guard let host = hosts[space] else { continue }
             if loaded > 0 { try? await Task.sleep(for: Self.launchStagger) }
             await load(request.id, into: host, grants: row.grants)
@@ -280,7 +331,7 @@ public final class ExtensionManager {
         row.isEnabled = enabled
         try await store.saveExtensionSpace(row)
         installed[id]?.spaces[spaceID] = row
-        guard let host = hosts[spaceID] else { return }
+        guard let host = hosts[spaceID], !unshown.contains(spaceID) else { return }
         if enabled { await load(id, into: host, grants: row.grants) } else { host.unload(id) }
     }
 
@@ -300,7 +351,7 @@ public final class ExtensionManager {
     /// wants after editing an unpacked copy, and what recovers a wedged one.
     public func reload(_ id: String) async {
         guard let entry = installed[id] else { return }
-        for (space, row) in entry.spaces where row.isEnabled {
+        for (space, row) in entry.spaces where row.isEnabled && !unshown.contains(space) {
             guard let host = hosts[space] else { continue }
             await load(id, into: host, grants: row.grants)
         }

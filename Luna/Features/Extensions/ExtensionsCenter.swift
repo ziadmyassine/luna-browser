@@ -218,6 +218,10 @@ final class ExtensionsCenter: ExtensionUI {
         announce()
     }
 
+    func extensionsDidLoad(inSpace spaceID: UUID) {
+        announce()
+    }
+
     /// WebKit's own popover, on the button that was pressed — or, for a popup
     /// nobody pressed a button for, on the key window's extensions button.
     func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws {
