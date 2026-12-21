@@ -117,37 +117,6 @@ public final class ExtensionManager {
         }
     }
 
-    @discardableResult
-    private func queueLoad(ofSpace spaceID: UUID) -> Task<Void, Never> {
-        let previous = spaceLoads
-        let next = Task {
-            await previous?.value
-            await loadEnabled(inSpace: spaceID)
-        }
-        spaceLoads = next
-        return next
-    }
-
-    /// Loads every extension on in `spaceID`, oldest install first, spaced out.
-    /// Rows are read as each load comes up, so one switched off meanwhile is
-    /// skipped and one a switch has already loaded is not loaded twice.
-    private func loadEnabled(inSpace spaceID: UUID) async {
-        let order = installed.sorted { $0.value.record.installedAt < $1.value.record.installedAt }.map(\.key)
-        for id in order {
-            guard let host = hosts[spaceID], host.contexts[id] == nil,
-                  let row = installed[id]?.spaces[spaceID], row.isEnabled else { continue }
-            await load(id, into: host, grants: row.grants)
-            try? await Task.sleep(for: Self.launchStagger)
-        }
-    }
-
-    /// A window stands in the Space. With no browser there are no windows to
-    /// wait for, and every Space counts as shown.
-    private func isShown(_ spaceID: UUID) -> Bool {
-        guard let browser else { return true }
-        return !browser.extensionWindows(inSpace: spaceID).ids.isEmpty
-    }
-
     /// A Space made after `start`, or one brought back: it follows the Spaces
     /// already there (§16.6). An extension on in any of them is on here, with
     /// the answers given at install; one switched off in every Space stays off,
@@ -387,6 +356,42 @@ public final class ExtensionManager {
     private static func details(_ directory: URL) async -> ExtensionDetails? {
         guard let webExtension = try? await WKWebExtension(resourceBaseURL: directory) else { return nil }
         return ExtensionDetails(webExtension, directory: directory)
+    }
+}
+
+// MARK: - Spaces shown
+
+extension ExtensionManager {
+
+    @discardableResult
+    private func queueLoad(ofSpace spaceID: UUID) -> Task<Void, Never> {
+        let previous = spaceLoads
+        let next = Task {
+            await previous?.value
+            await loadEnabled(inSpace: spaceID)
+        }
+        spaceLoads = next
+        return next
+    }
+
+    /// Loads every extension on in `spaceID`, oldest install first, spaced out.
+    /// Rows are read as each load comes up, so one switched off meanwhile is
+    /// skipped and one a switch has already loaded is not loaded twice.
+    private func loadEnabled(inSpace spaceID: UUID) async {
+        let order = installed.sorted { $0.value.record.installedAt < $1.value.record.installedAt }.map(\.key)
+        for id in order {
+            guard let host = hosts[spaceID], host.contexts[id] == nil,
+                  let row = installed[id]?.spaces[spaceID], row.isEnabled else { continue }
+            await load(id, into: host, grants: row.grants)
+            try? await Task.sleep(for: Self.launchStagger)
+        }
+    }
+
+    /// A window stands in the Space. With no browser there are no windows to
+    /// wait for, and every Space counts as shown.
+    private func isShown(_ spaceID: UUID) -> Bool {
+        guard let browser else { return true }
+        return !browser.extensionWindows(inSpace: spaceID).ids.isEmpty
     }
 }
 

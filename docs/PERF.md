@@ -721,7 +721,7 @@ opened with `open -g -n -j` and `CFFIXED_USER_HOME` pointing at a scratch home. 
 `SOAK_FROM` (default: the installed Luna's folder, read only) and opens only the copies.
 cfprefsd ignores `CFFIXED_USER_HOME`, which is why the bundle ID is unique: its defaults
 domain is deleted afterwards, along with the scratch home and the app's LaunchServices
-record. Knobs: `SOAK_FROM`, `SOAK_PAGES`, `SOAK_MINUTES`, `SOAK_DEFAULTS`, and
+record. Knobs: `SOAK_FROM`, `SOAK_PAGES`, `SOAK_MINUTES`, `SOAK_SHOWN` (how many Spaces, in sidebar order, a window stands in; the rest never load their extensions), `SOAK_DEFAULTS`, and
 `SOAK_SAMPLES=<file>` to keep the raw samples.
 
 Attribution is by owner, not by path. Every WebKit helper is matched to the harness by
@@ -873,3 +873,17 @@ SOAK start: 2 Space(s), 6 page(s), 11 extension context(s) [Darkroom, Docta, 1Pa
 | tab www.theverge.com | 41227 | 312 MB | 301 MB | 312 MB | -0.6 |  |
 SOAK FAIL 6 page(s), 11 extension context(s), 10 min: worst extension host (Bitwarden Password Manager) +59.6 MB/min (limit 20), 2 process(es) over
 ```
+
+### 2026-12-21 — a Space's extensions load when it is first shown
+
+`run.sh soak` with `SOAK_PAGES=0 SOAK_MINUTES=5`, copies of Bitwarden and 1Password on in
+two Spaces, empty extension storage, no copied defaults. `SOAK_SHOWN=all` is how every
+Space loaded before; `SOAK_SHOWN=1` is the owner's case, one Space in use.
+
+| | Extension host processes | Their footprint |
+|---|---|---|
+| Both Spaces shown | 4 | 595–598 MB |
+| One Space shown | 2 | 296–317 MB |
+
+In both runs the hosts were up at the samples on the minute and gone at those on the
+half minute, a new pid each time; the figures are the samples with hosts up.

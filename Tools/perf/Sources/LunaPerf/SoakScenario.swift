@@ -2,7 +2,7 @@
 //  SoakScenario.swift
 //  luna-perf
 //
-//  `soak <support> <pages> <minutes> [interval]`: installed extensions loaded
+//  `soak <support> <pages> <minutes> [interval] [shown]`: installed extensions loaded
 //  through BrowserKit's real `ExtensionManager`, `pages` live tabs on the
 //  Spaces' extension controllers, and every process of the run sampled each
 //  `interval` seconds until `minutes` are up. No window and no activation:
@@ -16,6 +16,10 @@
 //  are applied first (the shim's grants and settings, and whether a Space's
 //  extensions share its sign-ins).
 //
+//  `shown` is how many of the Spaces, in sidebar order, stand in a window;
+//  the rest load their extensions only when shown, which a soak never does.
+//  Every Space by default.
+//
 
 import AppKit
 import BrowserKit
@@ -27,12 +31,15 @@ func runSoak(_ arguments: [String]) {
     let pageCount = Int(arguments.count > 2 ? arguments[2] : "") ?? 6
     let minutes = Double(arguments.count > 3 ? arguments[3] : "") ?? 10
     let interval = Double(arguments.count > 4 ? arguments[4] : "") ?? 30
+    let shownCount = Int(arguments.count > 5 ? arguments[5] : "")
 
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     app.finishLaunching()
 
     guard let (manager, spaces) = openProfile(support) else { return }
+    let browser = SoakBrowser(shown: Set(spaces.prefix(shownCount ?? spaces.count).map(\.id)))
+    manager.browser = browser
     let list = spaces.map { space in
         (
             id: space.id,
@@ -193,4 +200,27 @@ private func processIdentifier(of view: WKWebView) -> Int32? {
     let selector = NSSelectorFromString("_webProcessIdentifier")
     guard view.responds(to: selector), let pid = view.value(forKey: "_webProcessIdentifier") as? Int32, pid > 0 else { return nil }
     return pid
+}
+
+/// One window in each shown Space, and no tabs: the soak's pages are its own,
+/// not the browser's.
+@MainActor
+private final class SoakBrowser: ExtensionBrowser {
+    private let windows: [UUID: UUID]
+
+    init(shown: Set<UUID>) { windows = Dictionary(uniqueKeysWithValues: shown.map { ($0, UUID()) }) }
+
+    func extensionWindows(inSpace space: UUID) -> (ids: [UUID], focused: UUID?) {
+        windows[space].map { ([$0], nil) } ?? ([], nil)
+    }
+
+    func extensionTabs(inSpace space: UUID) -> [Tab] { [] }
+    func activeTabID(inWindow window: UUID) -> UUID? { nil }
+    func controller(for id: UUID) -> TabController? { nil }
+    func activateTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func loadURL(_ url: URL, inTab id: UUID) {}
+    func openExtensionTab(url: URL?, inSpace space: UUID, configuration: WKWebViewConfiguration?, activate: Bool) -> UUID? {
+        nil
+    }
 }
