@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.10 — 2026-12-21
+
 ### 2026-12-21
 
 - **One Luna Control marker, and you can move it**: while an agent worked on a page, a capsule at the page's foot and the activity pill in its corner said the same thing, and both blocked clicks on the page under them. The capsule is gone: the activity pill now has Take Over and Hand Back, only the pill itself takes clicks, and you can drag it to any corner of the page. Luna remembers the corner.
