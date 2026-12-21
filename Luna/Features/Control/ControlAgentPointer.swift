@@ -55,7 +55,7 @@ final class ControlAgentPointer: NSView {
 
     /// Not its name tag either: the pointer stands on the page at alpha 0
     /// between actions, and an ignored view's children are still read — as an
-    /// empty line of text at the page's corner. The working capsule says who
+    /// empty line of text at the page's corner. The activity pill says who
     /// is acting.
     override func accessibilityChildren() -> [Any]? { [] }
 

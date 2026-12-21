@@ -34,12 +34,19 @@ enum ControlActivity {
     /// list is rebuilt whole on every change.
     static let kept = 200
 
-    /// One session's pill: its newest call, the folder it works in, and
-    /// whether it is at work now.
+    /// The session is acting on the page in front, or paused on it with the
+    /// user driving: its pill carries Take Over or Hand Back.
+    enum Front: Equatable {
+        case working, paused
+    }
+
+    /// One session's pill: its newest call, the folder it works in, whether
+    /// it is at work now, and whether it holds the page in front.
     struct Shown: Equatable {
         var entry: Entry
         var name: String
         var working: Bool
+        var front: Front?
         var agent: String { entry.agent }
     }
 

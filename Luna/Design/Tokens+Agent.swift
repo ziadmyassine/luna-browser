@@ -49,8 +49,8 @@ extension Tokens {
         /// lifted toward white so it reads as light rather than paint.
         static let sparkWidth: CGFloat = 1.5
         static let sparkLift: CGFloat = 0.35
-        /// The capsule at the foot of a page an agent is working on: a
-        /// push button's height with room round it.
+        /// Luna Control's activity pill over the page: a push button's
+        /// height with room round it, for Take Over.
         static let capsuleHeight: CGFloat = 36
 
         /// ChatGPT's and Cursor's icons are black and white, so theirs is the

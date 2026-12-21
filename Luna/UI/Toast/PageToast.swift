@@ -465,6 +465,7 @@ extension ControlSurfaceView {
                 top.animator().constant = shown
                 view.animator().alphaValue = 1
             }
+            stackActivityPills()
         }
         NSAccessibility.post(
             element: view, notification: .announcementRequested,
@@ -509,12 +510,13 @@ extension ControlSurfaceView {
         } completion: {
             MainActor.assumeIsolated { view.removeFromSuperview() }
         }
+        stackActivityPills()
     }
 
     /// Shown, a gap under the bar, or under the question if one is down, or
     /// under §18.1's find field if it would land on it; hidden, wholly under
     /// the bar it slides out of.
-    private func toastTopConstant(for view: NSView, shown: Bool) -> CGFloat {
+    func toastTopConstant(for view: NSView, shown: Bool) -> CGFloat {
         guard shown else { return topInset - view.fittingSize.height }
         var below = sheet.map { topInset - ControlApprovalCardView.hiddenTop + $0.fittingSize.height } ?? topInset
         if toastMeetsFindBar(width: view.fittingSize.width) {

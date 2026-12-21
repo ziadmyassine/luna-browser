@@ -258,19 +258,26 @@ final class ButtonFeedbackTests: XCTestCase {
         XCTAssertEqual(scale(of: capsule), 1, accuracy: 0.001, "the cylinder stayed swollen")
     }
 
-    /// Luna Control's working capsule: Take Over is a pill with no glass of
-    /// its own, so the capsule round it swells.
-    func testTheWorkingCapsuleSwellsForTakeOver() throws {
-        let capsule = ControlWorkingCapsule()
-        capsule.configure(.init(client: "Claude Code", appID: nil, isPaused: false, isActing: false)) {}
-        capsule.frame = NSRect(origin: .zero, size: capsule.fittingSize)
-        capsule.layoutSubtreeIfNeeded()
-        let button = try XCTUnwrap(capsule.button, "the capsule has no Take Over")
+    /// Luna Control's pill: Take Over is a pill with no glass of its own,
+    /// so the activity pill round it swells, and the press does not wash the
+    /// whole pill.
+    func testTheActivityPillSwellsForTakeOver() {
+        let pill = ControlActivityPill()
+        pill.configure(ControlActivity.Shown(
+            entry: ControlActivity.entry(for: .listTabs, agent: "a", client: "Claude Code", appID: nil),
+            name: "Main 2", working: true, front: .working
+        ))
+        pill.frame = NSRect(origin: .zero, size: pill.fittingSize)
+        pill.layoutSubtreeIfNeeded()
+        let button = pill.takeOver
         button.highlight(true)
-        XCTAssertEqual(scale(of: button), 1, accuracy: 0.001, "Take Over swelled inside the capsule")
-        XCTAssertEqual(scale(of: capsule), Tokens.Motion.pressSwell, accuracy: 0.001, "the capsule did not answer")
+        XCTAssertEqual(scale(of: button), 1, accuracy: 0.001, "Take Over swelled inside the pill")
+        XCTAssertEqual(scale(of: pill), Tokens.Motion.pressSwell, accuracy: 0.001, "the pill did not answer")
+        XCTAssertEqual(button.layer?.backgroundColor?.alpha ?? 0, 0.12, accuracy: 0.03, "Take Over did not take the press wash")
         button.highlight(false)
-        XCTAssertEqual(scale(of: capsule), 1, accuracy: 0.001, "the capsule stayed swollen")
+        XCTAssertEqual(scale(of: pill), 1, accuracy: 0.001, "the pill stayed swollen")
+        button.mouseEntered(with: mouse(.mouseMoved, in: button))
+        XCTAssertEqual(button.layer?.backgroundColor?.alpha ?? 0, 0.12, accuracy: 0.03, "Take Over did not answer the pointer")
     }
 
     /// §3.2b's extensions cylinder: its buttons are the toggle's `GlassButton`

@@ -101,8 +101,11 @@ final class ButtonLabelTests: XCTestCase {
         let find = FindBarView()
         let shelf = PageBarExtensionShelf()
         shelf.show(pins: [ExtensionShelfItem(id: "a", name: "A", icon: nil, badge: "", isPinned: true)])
-        let working = ControlWorkingCapsule()
-        working.configure(.init(client: "Claude Code", appID: nil, isPaused: false, isActing: false)) {}
+        let working = ControlActivityPill()
+        working.configure(ControlActivity.Shown(
+            entry: ControlActivity.entry(for: .listTabs, agent: "a", client: "Claude Code", appID: nil),
+            name: "Main 2", working: true, front: .working
+        ))
         let name = TopBarSpaceName()
         let spaces = (0 ..< 2).map { Space(name: "Space \($0)", symbolName: "square.grid.2x2", gradient: .defaultSpace) }
         name.show(spaces: spaces, activeSpaceID: spaces[0].id)
@@ -115,7 +118,7 @@ final class ButtonLabelTests: XCTestCase {
         buttons += descendants(of: nav, ofType: SettingsNavChevron.self).map { ("SettingsNavChevron", $0) }
         buttons += [("FindBarView previous", find.previous), ("FindBarView next", find.next), ("FindBarView close", find.close)]
         buttons += [shelf.extensionsButton, shelf.pinButtons[0].button].map { ("PageBarExtensionShelf", $0) }
-        buttons += [("ControlWorkingCapsule Take Over", try XCTUnwrap(working.button))]
+        buttons += [("ControlActivityPill Take Over", working.takeOver)]
         buttons += descendants(of: name, ofType: SpaceDotView.self).map { ("SpaceDotView", $0) }
         buttons += descendants(of: cluster, ofType: GlassButton.self).map { ("NavCluster half", $0) }
         XCTAssertGreaterThanOrEqual(buttons.count, 12, "a capsule lost its buttons: \(buttons.map(\.0))")

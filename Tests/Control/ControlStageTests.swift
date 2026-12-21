@@ -95,9 +95,9 @@ final class ControlStageTests: XCTestCase {
         XCTAssertTrue(text(stopped).contains("stopped"), text(stopped))
     }
 
-    /// The capsule's own button, pressed twice: Take Over holds the agent's
-    /// next call, and Resume lets that same call through.
-    func testTakeOverThenResumeFromTheCapsule() async throws {
+    /// Take Over on the agent's pill, pressed twice: Take Over holds the
+    /// agent's next call, and Hand Back lets that same call through.
+    func testTakeOverThenHandBackFromThePill() async throws {
         let (service, session) = try await makeService()
         let controller = BrowserWindowController(remembersFrame: false)
         session.hostWindow = controller.window
@@ -109,30 +109,33 @@ final class ControlStageTests: XCTestCase {
         session.activateTab(id)
         service.refreshSurface()
 
-        let takeOver = try XCTUnwrap(controller.controlSurface.capsule?.button, "no capsule on the agent's page")
-        click(takeOver)
+        let pill = try XCTUnwrap(controller.controlSurface.activityPills.first, "no pill on the agent's page")
+        XCTAssertFalse(pill.takeOver.isHidden, "the pill on the agent's page has no Take Over")
+        clickTakeOver(on: pill)
         let waiting = Task { await service.perform(ControlCall(.click(.point(x: 100, y: 40), clickCount: 1)), client) }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(service.pausedCalls[client.session]?.count, 1, "the agent was not held while taken over")
 
-        let resume = try XCTUnwrap(controller.controlSurface.capsule?.button, "the capsule went with the pause")
-        XCTAssertEqual(resume.title, "Hand Back")
-        click(resume)
+        let paused = try XCTUnwrap(controller.controlSurface.activityPills.first, "the pill went with the pause")
+        XCTAssertEqual(paused.takeOver.title, "Hand Back")
+        clickTakeOver(on: paused)
         let resumed = await waiting.value
-        XCTAssertFalse(resumed.isError, "Resume did not let the waiting call through: \(text(resumed))")
-        XCTAssertEqual(controller.controlSurface.capsule?.button?.title, "Take Over")
+        XCTAssertFalse(resumed.isError, "Hand Back did not let the waiting call through: \(text(resumed))")
+        XCTAssertEqual(controller.controlSurface.activityPills.first?.takeOver.title, "Take Over")
 
-        // Done with the tab: the capsule goes, though the client is still connected.
+        // Done with the tab: Take Over goes, though the client is still connected.
         session.setControlled(false, tab: id, face: ControlFace(appID: nil))
         service.refreshSurface()
-        XCTAssertNil(controller.controlSurface.capsule, "the capsule stayed on a page the agent had finished with")
+        let after = controller.controlSurface.activityPills.first
+        XCTAssertTrue(after?.takeOver.isHidden ?? true, "Take Over stayed on a page the agent had finished with")
     }
 
-    /// A click as the pointer makes one: down through the button's own
-    /// handler, with the up already queued for its tracking loop to take.
-    private func click(_ button: NSButton) {
-        guard let window = button.window else { return XCTFail("the button is in no window") }
+    /// A click as the pointer makes one, on Take Over: the pill takes it,
+    /// being the shape the pointer is over, and sends it on.
+    private func clickTakeOver(on pill: ControlActivityPill) {
+        guard let window = pill.window else { return XCTFail("the pill is in no window") }
         window.contentView?.layoutSubtreeIfNeeded()
+        let button = pill.takeOver
         let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
         func event(_ type: NSEvent.EventType) -> NSEvent? {
             NSEvent.mouseEvent(
@@ -141,10 +144,10 @@ final class ControlStageTests: XCTestCase {
             )
         }
         guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return XCTFail("no events") }
-        let local = window.contentView?.convert(point, from: nil) ?? .zero
-        XCTAssertTrue(window.contentView?.hitTest(local) === button, "the click does not land on the button")
-        NSApp.postEvent(up, atStart: false)
-        button.mouseDown(with: down)
+        let local = window.contentView?.superview?.convert(point, from: nil) ?? point
+        XCTAssertTrue(window.contentView?.hitTest(local) === pill, "the click does not land on the pill")
+        pill.mouseDown(with: down)
+        pill.mouseUp(with: up)
     }
 
     /// After a relaunch the client's folder is still its own: work on a tab
