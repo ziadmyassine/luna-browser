@@ -29,6 +29,9 @@ public protocol ExtensionBrowser: AnyObject {
 public protocol ExtensionUI: AnyObject {
     /// An action's icon, badge, title or enablement changed.
     func extensionActionDidUpdate(_ action: WKWebExtension.Action, extensionID: String, spaceID: UUID)
+    /// A Space shown for the first time this session has loaded its
+    /// extensions, so its buttons have actions to draw.
+    func extensionsDidLoad(inSpace spaceID: UUID)
     /// WebKit has built the popup's web view and wants it on screen.
     func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws
     /// The action whose popup is on screen for this extension in `spaceID`,

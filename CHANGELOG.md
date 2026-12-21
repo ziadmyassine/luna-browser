@@ -5,6 +5,10 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+### 2026-12-21
+
+- **Extensions start only in Spaces you open**: Luna used to start every extension in every Space at launch, so a password manager you use in two Spaces ran twice, even when you had not opened one of the Spaces for days. A Space's extensions now start the first time you show that Space, and keep running until you quit. Measured with copies of Bitwarden and 1Password in two Spaces, one of them shown: 596 MB of extension processes before, 298 MB after.
+
 ### 2026-12-19
 
 - **Password managers use less memory**: Luna opened an extension's popup out of sight whenever the extension asked which of its pages were open, which Bitwarden and 1Password do as they start, and never closed it. That kept their background process running between wakes and growing each minute. The popup now opens only when you click its button. Measured with copies of Bitwarden and 1Password in two Spaces for 10 minutes: 931 MB on average before, 389 MB after.

@@ -97,6 +97,8 @@ Sixteen questions, answered in one sitting. **Where this log contradicts an olde
 | **Keep Awake never wakes a sleeping tab** (2026-12-19, Ziad) | The choice is stored and applies from the next time the tab is opened. |
 | **A kept-awake tab is not auto-archived** (2026-12-19, default taken in the PR) | `AutoArchive.idleTabs` exempts it, asleep or awake, while the keep-awake holds. |
 | **Shared extension controller waits for the shim fix's result** (2026-12-19, Ziad) | Whether extensions share one controller across Spaces (saves ~730 MB in a 2-Space harness, costs one password-manager sign-in for both Spaces and cross-Space tab visibility) is decided after the shim fix's measured result. |
+| **Extensions load per Space on first show** (2026-12-19, Ziad) | A Space's extensions start the first time that Space is shown in a window in a session, and stay loaded after. |
+| **Spaces keep separate extensions** (2026-12-19, Ziad) | The shared-controller idea is dropped for now: the owner uses one Space, and lazy loading removes the cost of an unused one. |
 
 ## Section notes
 

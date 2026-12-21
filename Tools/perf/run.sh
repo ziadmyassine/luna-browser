@@ -9,7 +9,7 @@
 #   ./Tools/perf/run.sh blocking   §17.1's fetch-convert-compile, against a heartbeat
 #   ./Tools/perf/run.sh ui         the command bar and sidebar budgets only
 #   ./Tools/perf/run.sh soak       extensions + live pages for 10 min: does anything grow?
-#                                  (SOAK_FROM, SOAK_PAGES, SOAK_MINUTES; see run_soak)
+#                                  (SOAK_FROM, SOAK_PAGES, SOAK_MINUTES, SOAK_SHOWN; see run_soak)
 #
 # Every run appends its summary lines to docs/PERF.md with the date and the
 # machine, which is the whole point: one number is a reading, two are a trend
@@ -145,7 +145,7 @@ PLIST
     trap cleanup_soak EXIT INT TERM
 
     open -g -n -j --env CFFIXED_USER_HOME="$WORK/home" --stdout "$WORK/soak.log" --stderr "$WORK/soak.err" \
-        "$BUNDLE" --args soak "$SOAKSUPPORT" "$PAGES" "$MINUTES"
+        "$BUNDLE" --args soak "$SOAKSUPPORT" "$PAGES" "$MINUTES" 30 ${SOAK_SHOWN:-all}
     # `open` returns at once; the run is over when the app is.
     sleep 5
     while pgrep -f "$BUNDLE/Contents/MacOS/LunaPerf" >/dev/null; do sleep 10; done

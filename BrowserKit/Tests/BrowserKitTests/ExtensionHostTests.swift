@@ -174,6 +174,45 @@ struct ExtensionHostTests {
         #expect(try await store.installedExtensions().isEmpty)
     }
 
+    /// A Space's extensions start the first time a window shows it, and stay
+    /// after: two Spaces with the same password manager ran it twice, one of
+    /// them in a Space nobody had opened for days. Until then the Space still
+    /// lists it and can switch it, without loading it.
+    @Test func loadsASpacesExtensionsOnlyOnceItIsShown() async throws {
+        let (store, spaceA) = try await makeTemporaryStoreWithSpace()
+        let spaceB = try await store.insertSpace(named: "Work")
+        let library = ExtensionLibrary(root: temporaryDirectory())
+        let storeA = WKWebsiteDataStore(forIdentifier: UUID()), storeB = WKWebsiteDataStore(forIdentifier: UUID())
+        defer { for dataStore in [storeA, storeB] { Self.remove(dataStore) } }
+        let installer = ExtensionManager(store: store, library: library)
+        let request = try await installer.prepareInstall(from: Self.fixture)
+        try await installer.install(request, granting: request.grantingEverything, inSpace: spaceA)
+        installer.tearDown()
+
+        let browser = ShownSpacesBrowser(shown: [spaceA])
+        let manager = ExtensionManager(store: store, library: library)
+        manager.browser = browser
+        await manager.start(spaces: [(spaceA, storeA, false), (spaceB, storeB, false)])
+        #expect(manager.context(request.id, inSpace: spaceA) != nil)
+        #expect(manager.context(request.id, inSpace: spaceB) == nil, "a Space no window shows loaded its extensions")
+        #expect(manager.extensions.first?.enabledSpaces == [spaceA, spaceB])
+
+        try await manager.setEnabled(false, extension: request.id, inSpace: spaceB)
+        try await manager.setEnabled(true, extension: request.id, inSpace: spaceB)
+        await manager.reload(request.id)
+        #expect(manager.context(request.id, inSpace: spaceB) == nil, "a switch or reload loaded it before the Space was shown")
+
+        browser.shown = [spaceB]
+        manager.sync()
+        try await waitUntil { manager.context(request.id, inSpace: spaceB) != nil }
+
+        // Walking away from it does not send it away again.
+        browser.shown = [spaceA]
+        manager.sync()
+        #expect(manager.context(request.id, inSpace: spaceB) != nil)
+        manager.tearDown()
+    }
+
     private static func remove(_ dataStore: WKWebsiteDataStore) {
         guard let identifier = dataStore.identifier else { return }
         let background = ExtensionHost.backgroundStoreIdentifier(forSpaceStore: identifier)
@@ -250,6 +289,32 @@ private final class LiveTabsBrowser: ExtensionBrowser {
     func extensionTabs(inSpace space: UUID) -> [Tab] { space == self.space ? tabs : [] }
     func activeTabID(inWindow window: UUID) -> UUID? { tabs.first?.id }
     func controller(for id: UUID) -> TabController? { controllers.first { $0.id == id } }
+    func activateTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func loadURL(_ url: URL, inTab id: UUID) {}
+    func openExtensionTab(url: URL?, inSpace space: UUID, configuration: WKWebViewConfiguration?, activate: Bool) -> UUID? {
+        nil
+    }
+}
+
+/// Windows standing in whichever Spaces the test says, one each, with no tabs.
+@MainActor
+private final class ShownSpacesBrowser: ExtensionBrowser {
+    var shown: Set<UUID>
+    private var windows: [UUID: UUID] = [:]
+
+    init(shown: Set<UUID>) { self.shown = shown }
+
+    func extensionWindows(inSpace space: UUID) -> (ids: [UUID], focused: UUID?) {
+        guard shown.contains(space) else { return ([], nil) }
+        let window = windows[space, default: UUID()]
+        windows[space] = window
+        return ([window], nil)
+    }
+
+    func extensionTabs(inSpace space: UUID) -> [Tab] { [] }
+    func activeTabID(inWindow window: UUID) -> UUID? { nil }
+    func controller(for id: UUID) -> TabController? { nil }
     func activateTab(_ id: UUID) {}
     func closeTab(_ id: UUID) {}
     func loadURL(_ url: URL, inTab id: UUID) {}

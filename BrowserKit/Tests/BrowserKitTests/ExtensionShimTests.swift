@@ -388,6 +388,7 @@ extension ExtensionShimTests {
 private final class ShownPopupUI: ExtensionUI {
     var shown: (String, UUID) -> WKWebExtension.Action? = { _, _ in nil }
     func extensionActionDidUpdate(_ action: WKWebExtension.Action, extensionID: String, spaceID: UUID) {}
+    func extensionsDidLoad(inSpace spaceID: UUID) {}
     func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws {}
     func shownPopup(extensionID: String, spaceID: UUID) -> WKWebExtension.Action? { shown(extensionID, spaceID) }
     func promptForAccess(_ prompt: ExtensionPermissionPrompt) async -> Set<String> { [] }
