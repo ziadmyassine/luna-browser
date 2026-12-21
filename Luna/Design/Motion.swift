@@ -261,9 +261,9 @@ extension Tokens {
         /// brightens instead.
         static let agentSpark = MotionSpec(2.60, .linear)
         /// A Luna Control question dropping from the page's top edge, and
-        /// going back up once answered; the working capsule and the agent's
-        /// pointer fading in and out, and the pointer gliding to where the
-        /// agent acts next. Ease-out: it arrives and settles. A page toast
+        /// going back up once answered; the activity pills and the agent's
+        /// pointer fading in and out, a dropped pill sliding to its corner,
+        /// and the pointer gliding to where the agent acts next. Ease-out: it arrives and settles. A page toast
         /// (`PageToastView`) drops in and goes back up on it too, so the two
         /// things that come down from the page's top edge move alike.
         static let agentSheet = MotionSpec(0.25, .easeOut)

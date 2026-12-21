@@ -7,6 +7,7 @@ in a release go under Unreleased, grouped by date.
 
 ### 2026-12-21
 
+- **One Luna Control marker, and you can move it**: while an agent worked on a page, a capsule at the page's foot and the activity pill in its corner said the same thing, and both blocked clicks on the page under them. The capsule is gone: the activity pill now has Take Over and Hand Back, only the pill itself takes clicks, and you can drag it to any corner of the page. Luna remembers the corner.
 - **Extensions start only in Spaces you open**: Luna used to start every extension in every Space at launch, so a password manager you use in two Spaces ran twice, even when you had not opened one of the Spaces for days. A Space's extensions now start the first time you show that Space, and keep running until you quit. Measured with copies of Bitwarden and 1Password in two Spaces, one of them shown: 596 MB of extension processes before, 298 MB after.
 
 ### 2026-12-19

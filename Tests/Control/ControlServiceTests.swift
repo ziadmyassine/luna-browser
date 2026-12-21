@@ -139,6 +139,25 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertEqual(service.shownActivity.map(\.agent).sorted(), ["one", "two"], "one pill for both sessions")
     }
 
+    /// The pill of the session acting on the tab in front carries Take Over,
+    /// and Take Over pauses that session and gives the page back.
+    func testTakeOverOnThePillPausesAndResumesTheAgentInFront() async throws {
+        let session = try await session()
+        let users = session.newTab(url: try XCTUnwrap(URL(string: "data:text/html,%3Cp%3Ehi%3C/p%3E")))
+        let service = makeService(session)
+        let agent = ControlClient(rawName: "example-agent")
+        service.connectedSessions.insert(agent.session)
+        _ = await service.perform(ControlCall(tab: service.number(users), .javascript("1 + 1")), agent)
+        XCTAssertEqual(session.activeTabID, users)
+        XCTAssertEqual(service.shownActivity.first?.front, .working, "the agent's pill has no Take Over")
+
+        service.toggleTakeover()
+        XCTAssertEqual(service.holds[agent.session], .paused, "Take Over did not pause the agent")
+        XCTAssertEqual(service.shownActivity.first?.front, .paused)
+        service.toggleTakeover()
+        XCTAssertNil(service.holds[agent.session], "Hand Back did not resume the agent")
+    }
+
     /// A loose tab of the user's that an agent acts on goes into the agent's
     /// folder; one it only reads stays where it is.
     func testATabAnAgentActsOnGoesIntoItsFolder() async throws {

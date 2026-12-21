@@ -32,6 +32,7 @@ extension ControlSurfaceView {
             top.animator().constant = shown
             view.animator().alphaValue = 1
         }
+        stackActivityPills()
     }
 
     func hideFindBar() {
@@ -45,6 +46,7 @@ extension ControlSurfaceView {
         } completion: {
             MainActor.assumeIsolated { view.removeFromSuperview() }
         }
+        stackActivityPills()
     }
 
     /// Shown, a gap under the bar; hidden, wholly under it.

@@ -99,6 +99,7 @@ Sixteen questions, answered in one sitting. **Where this log contradicts an olde
 | **Shared extension controller waits for the shim fix's result** (2026-12-19, Ziad) | Whether extensions share one controller across Spaces (saves ~730 MB in a 2-Space harness, costs one password-manager sign-in for both Spaces and cross-Space tab visibility) is decided after the shim fix's measured result. |
 | **Extensions load per Space on first show** (2026-12-19, Ziad) | A Space's extensions start the first time that Space is shown in a window in a session, and stay loaded after. |
 | **Spaces keep separate extensions** (2026-12-19, Ziad) | The shared-controller idea is dropped for now: the owner uses one Space, and lazy loading removes the cost of an unused one. |
+| **Luna Control has one marker, and it can be moved** (2026-12-21, Ziad) | The working capsule and the activity pill were one message in two places, both covering the page. The pill now carries Take Over/Resume and is dragged to any corner, which is remembered; the capsule is gone. A dodging pill was rejected because Take Over has to be clickable. |
 
 ## Section notes
 

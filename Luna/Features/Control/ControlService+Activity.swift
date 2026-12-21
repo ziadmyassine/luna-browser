@@ -2,9 +2,9 @@
 //  ControlService+Activity.swift
 //  Luna
 //
-//  The activity pills in the page's corner, one per agent session at work,
-//  and the list each opens: every call goes in when it starts and is marked
-//  when it ends.
+//  The activity pills in a corner of the page, one per agent session at
+//  work, and the list each opens: every call goes in when it starts and is
+//  marked when it ends.
 //
 
 import AppKit
@@ -39,10 +39,10 @@ extension ControlService {
         activityDidChange()
     }
 
-    /// A pill per session that is at work, has just been, or has its list
-    /// open — the list stands on its pill, so the pill stays under it. The
-    /// session that started first stands lowest, so a pill keeps its place
-    /// while the others come and go.
+    /// A pill per session that is at work, has just been, holds the page in
+    /// front, or has its list open — the list stands on its pill, so the
+    /// pill stays under it. The session that started first stands lowest, so
+    /// a pill keeps its place while the others come and go.
     var shownActivity: [ControlActivity.Shown] {
         var newest: [String: ControlActivity.Entry] = [:]
         var first: [String: Int] = [:]
@@ -50,10 +50,19 @@ extension ControlService {
             if newest[entry.agent] == nil { newest[entry.agent] = entry }
             first[entry.agent] = index
         }
+        let front = sessionInFront()
         return newest.values
-            .filter { activityIsWorking($0.agent) || activityList.agent == $0.agent && activityList.isPresented }
+            .filter {
+                activityIsWorking($0.agent) || front?.agent == $0.agent
+                    || activityList.agent == $0.agent && activityList.isPresented
+            }
             .sorted { first[$0.agent, default: 0] > first[$1.agent, default: 0] }
-            .map { ControlActivity.Shown(entry: $0, name: activityName(of: $0.agent), working: activityIsWorking($0.agent)) }
+            .map {
+                ControlActivity.Shown(
+                    entry: $0, name: activityName(of: $0.agent), working: activityIsWorking($0.agent),
+                    front: front?.agent == $0.agent ? front?.state : nil
+                )
+            }
     }
 
     /// A call of the session's is running or has just ended: the rim's
@@ -82,6 +91,7 @@ extension ControlService {
             return
         }
         activityList.agent = agent
+        activityList.edge = surface?.pillCorner.isTop == true ? .below : .above
         activityList.present(in: window, from: pill)
     }
 }
