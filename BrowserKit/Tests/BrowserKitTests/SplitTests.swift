@@ -91,14 +91,14 @@ struct SplitStoreTests {
     }
 
     /// A database from before splits opens and gains the table without losing a tab.
-    @Test func aV18DatabaseMigrates() async throws {
+    @Test func aV20DatabaseMigrates() async throws {
         let path = temporaryDatabasePath()
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         let space = Space(name: "Personal", symbolName: "moon", gradient: .defaultSpace)
         let tab = Tab(spaceID: space.id, url: URL(string: "https://example.com")!)
         do {
             let pool = try DatabasePool(path: path.path)
-            try Schema.migrator().migrate(pool, upTo: "v18")
+            try Schema.migrator().migrate(pool, upTo: "v20")
             try await pool.write { db in
                 try space.insert(db)
                 try tab.insert(db)

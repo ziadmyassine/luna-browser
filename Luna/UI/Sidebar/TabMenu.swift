@@ -99,11 +99,7 @@ enum TabMenu {
         }
         menu.addItem(.separator())
 
-        menu.addItem(item(
-            String(localized: "Duplicate"),
-            symbol: "plus.square.on.square",
-            action: actions.duplicate
-        ))
+        menu.addItem(item(String(localized: "Duplicate"), symbol: "plus.square.on.square", action: actions.duplicate))
         if let split = actions.split {
             menu.addItem(item(String(localized: "Split with Current Tab"), symbol: "rectangle.split.2x1", action: split))
         }
