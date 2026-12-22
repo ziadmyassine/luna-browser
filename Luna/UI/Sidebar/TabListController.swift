@@ -101,6 +101,9 @@ final class TabListController: NSObject {
     /// mute on a tab waking from hibernation — and `SidebarViewController.refresh()` is
     /// what keeps the two in step.
     var mutedTabIDs: Set<UUID> = []
+    /// Tabs that draw the cup, mirrored from `BrowserSession.keptAwakeTabIDs`
+    /// the way `mutedTabIDs` is.
+    var keptAwakeTabIDs: Set<UUID> = []
     /// Folders a Luna Control client is working in, mirrored from
     /// `BrowserSession.controlledGroupIDs` the way `mutedTabIDs` is.
     var controlledGroupIDs: Set<UUID> = [] {
@@ -173,6 +176,12 @@ final class TabListController: NSObject {
     /// pill each of the others wears. See `TabListController+Marking.swift`.
     var markedTabIDs: Set<UUID> = []
     var markPills: [UUID: RowPillView] = [:]
+    /// The hover card's lines for a tab — `BrowserSession.hoverCardSummary`.
+    /// Nil leaves the list with no card. See `TabListController+HoverCard.swift`.
+    var hoverCardSummary: ((UUID) -> TabHoverCard.Summary?)?
+    var hoverCard: TabHoverCard?
+    var hoverRestTimer: Timer?
+    var hoverCardMonitor: Any?
 
     override init() {
         super.init()
@@ -353,6 +362,7 @@ final class TabListController: NSObject {
             view.configure(content(for: index))
         }
         movePills()
+        hoverCardFollow(row)
     }
 
     // MARK: - Commands
@@ -404,6 +414,11 @@ final class TabListController: NSObject {
         }
         return false
     }
+}
+
+// MARK: - From the keyboard, outside the class body for its length limit
+
+extension TabListController {
 
     /// Moves the selection by `offset` tab rows and activates what it lands on
     /// (§7.4's `⌘⌥←/→`). Public so the window's key map can drive it.

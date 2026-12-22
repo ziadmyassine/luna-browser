@@ -29,7 +29,7 @@ extension TopBarTabStrip {
             case let .audio(muted): session.setMuted(!muted, tab: tab.id)
             case .devices: session.controller(for: tab.id)?.stopCapture()
             case .agent: activateTab(tab.id)
-            case .none: break
+            case .none, .keptAwake: break
             }
         }
         row.onPress = { [weak self, weak row] press in
@@ -155,7 +155,8 @@ extension TopBarTabStrip {
 
     /// The column's `tabContent`, for a row on the bar: the live title over the
     /// stored one and the user's name over both, the close glyph on the row
-    /// the pointer is on and the speaker on one making sound.
+    /// the pointer is on, the speaker on one making sound and the cup on one
+    /// kept awake.
     ///
     /// The selected tab also carries §3.2's site settings glyph — the bar has
     /// no address pill to put it on — and keeps its close glyph when the
@@ -168,6 +169,7 @@ extension TopBarTabStrip {
         let url = state?.url ?? tab.url
         let muted = session.isMuted(tab.id)
         let isSelected = tab.id == activeID
+        let keptAwake = session.showsKeptAwakeMark(tab.id)
         let trailing: SidebarRowContent.Trailing = if hoveredID == tab.id {
             .close
         } else if let devices = SidebarRowContent.Trailing.inUse(state) {
@@ -176,6 +178,8 @@ extension TopBarTabStrip {
             .audio(muted: muted)
         } else if isSelected {
             .close
+        } else if keptAwake {
+            .keptAwake
         } else {
             .none
         }
@@ -187,7 +191,8 @@ extension TopBarTabStrip {
             isLoading: state?.isLoading ?? false,
             trailing: trailing,
             isDormant: tab.isDormant,
-            siteSettings: isSelected && url.host(percentEncoded: false)?.isEmpty == false
+            siteSettings: isSelected && url.host(percentEncoded: false)?.isEmpty == false,
+            keptAwake: keptAwake
         )
     }
 }

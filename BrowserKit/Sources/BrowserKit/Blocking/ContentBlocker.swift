@@ -157,71 +157,30 @@ public final class ContentBlocker {
         NotificationCenter.default.post(name: Self.listsDidChange, object: self)
     }
 
-    /// How long after launch a refresh that is due waits before starting.
-    ///
-    /// Not 5 s: that is not "after launch" but during the first page the user
-    /// asked for, and the refresh competes with it for the network and for
-    /// the main thread. Nothing about a refresh is urgent: the cached lists are
-    /// already attached by the time this is scheduled, so the only thing waiting
-    /// is a list that is at most a day stale.
-    static let postLaunchDelay: TimeInterval = 30
+    /// When a tab last started a main-frame navigation; see ``noteNavigation(at:)``.
+    private var lastNavigation: Date?
 
-    /// What a machine with no compiled lists waits instead.
-    ///
-    /// On a first run nothing is attached and nothing is blocked, so the grace
-    /// above would not be a day of staleness but half a minute of unfiltered
-    /// browsing (D14: lists are never bundled).
-    static let firstRunDelay: TimeInterval = 5
-
-    /// How long to wait before refreshing, given when the last one landed.
-    ///
-    /// ``refreshInterval`` gates the refresh, not just the delay: a launch
-    /// inside the 24 hours that sleeps a minute and re-fetches anyway only
-    /// saves the compile of an unchanged list. Upstream rebuilds several times a
-    /// day, so on a machine that relaunches Luna often that is the full fetch,
-    /// convert and compile minutes after the last — ~1.8 MB down and three
-    /// multi-second compiles, most of them for nothing.
-    ///
-    /// Pure, and separate from the task that sleeps on it, so the schedule can
-    /// be asserted without waiting a day for it.
-    /// - Parameter grace: how long to wait when a refresh is due — see
-    ///   ``postLaunchDelay`` and ``firstRunDelay``.
-    static func refreshDelay(
-        since last: Date?,
-        now: Date,
-        interval: TimeInterval,
-        grace: TimeInterval = postLaunchDelay
-    ) -> TimeInterval {
-        let elapsed = now.timeIntervalSince(last ?? .distantPast)
-        guard elapsed < interval else { return grace }
-        // Not due. Sleep out the remainder rather than refreshing early — a
-        // session that lives that long still gets its daily update.
-        return max(grace, interval - elapsed)
-    }
-
-    /// True when some category has a compiled list cached from a previous run.
-    ///
-    /// Read from the hashes rather than from `compiled`, because `loadCached()`
-    /// is a `Task` and this is called from `start()` on the way past it: the
-    /// dictionary is reliably empty here whether or not the store has anything.
-    private var hasCachedLists: Bool {
-        Category.allCases.contains { defaults.string(forKey: Key.hash($0)) != nil }
-    }
+    /// Called on every main-frame navigation, so a refresh waits for a pause.
+    public func noteNavigation(at date: Date = Date()) { lastNavigation = date }
 
     private func scheduleRefresh() {
-        // Lists converted by an older converter are due now, not a day after
-        // they were fetched: a fix to the conversion otherwise waited out the
-        // rest of the 24 hours on the lists it fixes.
-        let current = defaults.string(forKey: Key.revision) == FilterListConverter.revision
-        let delay = Self.refreshDelay(
-            since: current ? defaults.object(forKey: Key.lastRefresh) as? Date : nil,
-            now: Date(),
-            interval: refreshInterval,
-            grace: hasCachedLists ? Self.postLaunchDelay : Self.firstRunDelay
-        )
+        let delay = launchDelay(now: Date())
+        // A first run has nothing attached, so waiting for a pause would be
+        // unfiltered browsing for as long as the user keeps browsing.
+        let waitsForQuiet = hasCachedLists
         refreshTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            if waitsForQuiet { await self?.waitForQuiet() }
             await self?.refresh()
+        }
+    }
+
+    private func waitForQuiet() async {
+        let since = Date()
+        while !Task.isCancelled {
+            let wait = Self.quietWait(lastNavigation: lastNavigation, now: Date(), deferredSince: since)
+            guard wait > 0 else { return }
+            try? await Task.sleep(for: .seconds(wait))
         }
     }
 
@@ -264,6 +223,10 @@ public final class ContentBlocker {
         NotificationCenter.default.post(name: Self.listsDidChange, object: self)
         await removeStaleIdentifiers()
         publishStatus(failures: failures)
+        // The fetch, the conversion and the encoding leave malloc holding
+        // pages it does not return by itself: 257–306 MB of small-allocation
+        // regions against 92–159 MB live, measured at a refresh's peak.
+        Task.detached(priority: .utility) { _ = malloc_zone_pressure_relief(nil, 0) }
     }
 
     /// - Returns: whether this category was actually compiled. False means the
@@ -284,34 +247,30 @@ public final class ContentBlocker {
         // Parsing and JSON-encoding 80,000 rules is ~1.4 s of pure CPU; it has no business
         // on the main actor. The compile itself cannot move — the API is main-actor — so
         // it stays here, off the launch path by construction.
-        let (encoded, ruleCount): ([String], Int) = try await Task.detached(priority: .utility) {
-            guard let text = String(bytes: data, encoding: .utf8) else { throw Failure.notUTF8 }
-            let conversion = FilterListConverter.convert(text)
-            let encoder = JSONEncoder()
-            let chunks = try conversion.chunked().map { chunk -> String in
-                guard let json = String(bytes: try encoder.encode(chunk), encoding: .utf8) else {
-                    throw Failure.notUTF8
-                }
-                return json
+        let (chunks, ruleCount): ([[ContentRule]], Int) = try await Task.detached(priority: .utility) {
+            try autoreleasepool {
+                guard let text = String(bytes: data, encoding: .utf8) else { throw Failure.notUTF8 }
+                let conversion = FilterListConverter.convert(text)
+                return (conversion.chunked(), conversion.count)
             }
-            return (chunks, conversion.count)
         }.value
 
-        guard !encoded.isEmpty else { throw Failure.emptyList }
+        guard !chunks.isEmpty else { throw Failure.emptyList }
 
-        var lists: [WKContentRuleList] = []
-        for (index, json) in encoded.enumerated() {
-            let identifier = Self.identifier(category, hash: hash, chunk: index)
+        let store = store
+        let lists = try await Self.compileOneAtATime(chunks) { chunk in
+            try await Task.detached(priority: .utility) { try Self.encode(chunk) }.value
+        } compile: { json, index in
             // `compileContentRuleList` returns an implicitly-unwrapped optional; a nil
             // list with no error is not documented but is cheap to refuse.
             guard let list = try await store.compileContentRuleList(
-                forIdentifier: identifier, encodedContentRuleList: json
+                forIdentifier: Self.identifier(category, hash: hash, chunk: index), encodedContentRuleList: json
             ) else { throw Failure.compileReturnedNothing }
-            lists.append(list)
+            return list
         }
 
         defaults.set(hash, forKey: Key.hash(category))
-        defaults.set(encoded.count, forKey: Key.chunks(category))
+        defaults.set(chunks.count, forKey: Key.chunks(category))
         defaults.set(ruleCount, forKey: Key.ruleCount(category))
         ruleCounts[category] = ruleCount
         compiled[category] = lists

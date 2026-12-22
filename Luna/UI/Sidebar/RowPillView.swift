@@ -45,8 +45,8 @@ final class RowPillView: NSView {
         didSet { if tint != oldValue { needsDisplay = true } }
     }
 
-    /// The folder plate's corner, which Luna Control's working capsule
-    /// (`ControlSurfaceView`) rounds into a capsule.
+    /// The folder plate's corner, which Luna Control's activity pill
+    /// (`ControlActivityPill`) rounds into a capsule.
     var cornerRadius = Tokens.Metric.rowCornerRadius {
         didSet {
             needsDisplay = true

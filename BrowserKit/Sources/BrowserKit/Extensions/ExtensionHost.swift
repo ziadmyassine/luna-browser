@@ -32,12 +32,26 @@ public final class ExtensionHost: NSObject {
     let shim = ExtensionShimState()
     /// A runtime prompt was answered; the manager persists the new grants.
     var onGrantsChanged: ((String, ExtensionGrants) -> Void)?
+    /// How a background is started; tests count the calls.
+    var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
+    /// Which process runs a context's background page; the manager's reader.
+    var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
+    /// The process last seen running each extension's background. WebKit
+    /// unloads an idle worker's page every half minute or so but keeps its
+    /// process, where a leak lives, and the page is gone at most moments a
+    /// timer looks. So it is noted whenever the page is known to be up — a
+    /// size check that finds it, and every message the extension sends —
+    /// and forgotten when the context is unloaded.
+    private(set) var backgroundProcesses: [String: pid_t] = [:]
+    /// The clock recovery's backoff reads.
+    var now: () -> Date = Date.init
 
     private(set) var contexts: [String: WKWebExtensionContext] = [:]
     /// Internal only because the delegate is next door and updates grants.
     var loaded: [String: (directory: URL, grants: ExtensionGrants)] = [:]
     private var hasClearedWorkers = false
-    private var lastRecovery: [String: Date] = [:]
+    /// Recoveries since the extension was last loaded, and when the last was.
+    private var recoveries: [String: (count: Int, last: Date)] = [:]
     private var errorObserver: (any NSObjectProtocol)?
 
     private(set) var snapshot = ExtensionSnapshot()
@@ -45,9 +59,11 @@ public final class ExtensionHost: NSObject {
     private var windowAdapters: [UUID: ExtensionWindow] = [:]
     private var tabProperties: [UUID: TabProperties] = [:]
 
-    /// A failed background is retried at most this often (§4: a failed worker
-    /// stays failed unless the host reloads it).
-    static let recoveryInterval: TimeInterval = 60
+    /// The waits before each recovery after the first (§4: a failed worker
+    /// stays failed unless the host reloads it). Past the last, the extension
+    /// is left as it is until it is loaded again: retrying once a minute for
+    /// good kept a broken one churning a process all day.
+    static let recoveryBackoff: [TimeInterval] = [60, 5 * 60, 30 * 60]
     /// `loadBackgroundContent` has been seen never to call back (§4, Ora with
     /// Bitwarden); after this long it is treated as failed.
     static let backgroundTimeout: Duration = .seconds(8)
@@ -123,12 +139,17 @@ public final class ExtensionHost: NSObject {
     /// Loads `id` from `directory` with `grants` applied first — WebKit keeps no
     /// grants across launches, so they are always Luna's to re-apply.
     func load(_ id: String, from directory: URL, grants: ExtensionGrants) async throws {
+        recoveries[id] = nil
         if !hasClearedWorkers {
             hasClearedWorkers = true
             await clearWorkerRegistrations()
         }
         let context = try await attach(id, from: directory, grants: grants)
-        if context.webExtension.hasBackgroundContent, await !Self.startBackground(context) {
+        // Only a persistent page is started here. WebKit loads any other
+        // background on demand, when an event it listens for fires
+        // (WKWebExtensionContext.h, `loadBackgroundContent`); starting each
+        // at launch kept every one, and its process, in memory in every Space.
+        if context.webExtension.hasPersistentBackgroundContent, await !backgroundStarter(context) {
             await recover(id)
         }
     }
@@ -137,6 +158,7 @@ public final class ExtensionHost: NSObject {
         guard let context = contexts.removeValue(forKey: id) else { return }
         try? controller.unload(context)
         loaded[id] = nil
+        backgroundProcesses[id] = nil
         shim.release(id)
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { MainActor.assumeIsolated { ExtensionNative.stopOrphans() } }
@@ -182,16 +204,69 @@ public final class ExtensionHost: NSObject {
         await pagesStore.removeData(ofTypes: [WKWebsiteDataTypeServiceWorkerRegistrations], modifiedSince: .distantPast)
     }
 
-    /// Unload, clear the registrations, load again. Once a minute at most, and
-    /// a second failure is left for the next error to retry.
+    /// Unload, clear the registrations, attach again, on `recoveryBackoff`.
+    /// A failure inside a wait is left for the next error after it. Only a
+    /// persistent page is started; WebKit wakes any other when it is needed.
     func recover(_ id: String) async {
         guard let entry = loaded[id] else { return }
-        if let last = lastRecovery[id], Date().timeIntervalSince(last) < Self.recoveryInterval { return }
-        lastRecovery[id] = Date()
+        if let done = recoveries[id] {
+            guard done.count <= Self.recoveryBackoff.count else { return }
+            guard now().timeIntervalSince(done.last) >= Self.recoveryBackoff[done.count - 1] else { return }
+        }
+        let count = (recoveries[id]?.count ?? 0) + 1
+        recoveries[id] = (count, now())
+        if count > Self.recoveryBackoff.count {
+            let space = spaceID
+            extensionLog.notice("\(id, privacy: .public) recovered for the last time in Space \(space, privacy: .public)")
+        }
         unload(id)
         await clearWorkerRegistrations()
         guard let context = try? await attach(id, from: entry.directory, grants: entry.grants) else { return }
-        _ = await Self.startBackground(context)
+        if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+    }
+
+    func noteBackgroundProcess(of context: WKWebExtensionContext) {
+        let id = context.uniqueIdentifier
+        guard contexts[id] === context, let pid = backgroundPID(context) else { return }
+        backgroundProcesses[id] = pid
+    }
+
+    /// Unloads and attaches again, which ends its background process. A
+    /// persistent page is started again, as at load; any other waits for WebKit.
+    /// Returns whether it was cycled.
+    ///
+    /// Not while a live tab here shows a page the extension put content in.
+    /// In pages already open WebKit gives the new context the content world of
+    /// the one it replaced and runs its content scripts there again, where
+    /// they find what their first run left and stop, while that run's calls
+    /// into the extension are never answered, so the extension goes dead in
+    /// that tab until it is reloaded.
+    @discardableResult
+    func cycle(_ id: String) async -> Bool {
+        guard let entry = loaded[id] else { return false }
+        if let context = contexts[id], hasContentInLiveTab(context) {
+            let space = spaceID
+            extensionLog.notice("\(id, privacy: .public) left loaded in Space \(space, privacy: .public): it has content in a live tab")
+            return false
+        }
+        do {
+            let context = try await attach(id, from: entry.directory, grants: entry.grants)
+            if context.webExtension.hasPersistentBackgroundContent { _ = await backgroundStarter(context) }
+        } catch {
+            let space = spaceID, why = error.localizedDescription
+            extensionLog.error("\(id, privacy: .public) did not load again in Space \(space, privacy: .public): \(why, privacy: .public)")
+        }
+        return true
+    }
+
+    /// A hibernated tab does not count: its page loads afresh when it wakes,
+    /// and the content scripts with it.
+    private func hasContentInLiveTab(_ context: WKWebExtensionContext) -> Bool {
+        guard context.hasInjectedContent, let browser else { return false }
+        return browser.extensionTabs(inSpace: spaceID).contains { tab in
+            guard let url = browser.controller(for: tab.id)?.webView?.url else { return false }
+            return context.hasInjectedContent(for: url)
+        }
     }
 
     private func errorsDidUpdate(_ context: WKWebExtensionContext?) {

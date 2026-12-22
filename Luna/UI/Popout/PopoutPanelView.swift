@@ -63,7 +63,9 @@ class PopoutPanelView: NSView {
     /// one that never appeared.
     var onHoverChanged: ((Bool) -> Void)?
 
-    private(set) var preferredSize: CGSize
+    /// Settable for a pop-out whose content changes height while it is up:
+    /// the tab card, when a status line wraps.
+    var preferredSize: CGSize { didSet { needsLayout = true } }
     private let edge: PopoutEdge
 
     /// Whether the pop-out stands centred across its button rather than

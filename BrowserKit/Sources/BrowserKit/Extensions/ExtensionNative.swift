@@ -127,7 +127,13 @@ struct ExtensionNative {
                 }
                 return
             }
-            try? pipe.write(message)
+            do {
+                try pipe.write(message)
+            } catch {
+                // The host is gone; the worker hears it as a disconnect, as
+                // in Chrome, instead of writing into nothing.
+                if pipe.hasEnded, !port.isDisconnected { port.disconnect() }
+            }
         }
         port.disconnectHandler = { _ in
             beating?.invalidate()
@@ -167,6 +173,10 @@ struct ExtensionNative {
 
 /// One host program and the framing Chrome uses to talk to it. Its output is
 /// read on the file handle's own queue, so everything it holds is behind a lock.
+///
+/// Its input is a descriptor of its own, written with `write(2)`, not the
+/// pipe's `FileHandle`: a message arriving after the host had gone crashed
+/// Luna inside `NSFileHandle.write`, a bad access `try?` cannot catch.
 final class NativeHostPipe: @unchecked Sendable {
 
     /// Chrome's limit on a message to a host.
@@ -183,6 +193,10 @@ final class NativeHostPipe: @unchecked Sendable {
     /// a host that had nothing more to say.
     private var unclaimed: [Any] = []
     private var ended = false
+    /// The write end of the host's stdin, owned here and closed by `stop`.
+    /// Its own lock, held across a write, so it is never closed under one.
+    private var inputFD: Int32 = -1
+    private let writeLock = NSLock()
 
     /// A host's reply, which is JSON and so safe to hand across threads.
     private struct Reply: @unchecked Sendable { let message: Any? }
@@ -199,16 +213,26 @@ final class NativeHostPipe: @unchecked Sendable {
         set { lock.withLock { _onExit = newValue } }
     }
 
+    /// The host exited or was stopped: nothing written now reaches it.
+    var hasEnded: Bool { lock.withLock { ended } }
+
     init(program: URL, origin: String) {
         process.executableURL = program
         process.arguments = [origin]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        // Close-on-exec, or every program Luna starts later holds the pipe
+        // open and a host never reads the end of its input.
+        inputFD = fcntl(input.fileHandleForWriting.fileDescriptor, F_DUPFD_CLOEXEC, 0)
         // A host already gone — refused to run, killed as it started — would
         // take Luna with it: writing to its closed pipe raises SIGPIPE. With
         // this the write only fails.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        if inputFD >= 0 { _ = fcntl(inputFD, F_SETNOSIGPIPE, 1) }
+    }
+
+    deinit {
+        if inputFD >= 0 { close(inputFD) }
     }
 
     func start() throws {
@@ -224,11 +248,19 @@ final class NativeHostPipe: @unchecked Sendable {
         }
         process.terminationHandler = { [weak self] _ in self?.finish() }
         try process.run()
+        // The copy in `inputFD` is the only write end left, so the host sees
+        // its input end when `stop` closes it.
+        try? input.fileHandleForWriting.close()
     }
 
     func stop() {
         output.fileHandleForReading.readabilityHandler = nil
+        writeLock.withLock {
+            if inputFD >= 0 { close(inputFD) }
+            inputFD = -1
+        }
         if process.isRunning { process.terminate() }
+        finish()
     }
 
     func write(_ message: Any) throws {
@@ -239,7 +271,24 @@ final class NativeHostPipe: @unchecked Sendable {
         var length = UInt32(json.count).littleEndian
         var frame = Data(bytes: &length, count: 4)
         frame.append(json)
-        try input.fileHandleForWriting.write(contentsOf: frame)
+        let gone = ExtensionNative.Refused(why: "Native host has exited.")
+        guard !hasEnded else { throw gone }
+        try writeLock.withLock {
+            guard inputFD >= 0 else { throw gone }
+            try frame.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let written = Darwin.write(inputFD, bytes.baseAddress! + offset, bytes.count - offset)
+                    if written >= 0 {
+                        offset += written
+                    } else if errno == EPIPE {
+                        throw gone
+                    } else if errno != EINTR {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                }
+            }
+        }
     }
 
     func readOne() async throws -> Any? {

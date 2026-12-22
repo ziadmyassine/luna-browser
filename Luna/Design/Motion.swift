@@ -162,6 +162,10 @@ extension Tokens {
         /// that precedes it; the §3.7 resize handle uses the same 0.10 s.
         static let hoverPeek = MotionSpec(0.15)
         static let hoverPeekDelay: TimeInterval = 0.10
+        /// How long the pointer rests on a row before the tab card stands
+        /// beside it. Long enough that sweeping down the list to a tab puts
+        /// up nothing on the rows passed over.
+        static let tabCardDelay: TimeInterval = 0.6
         /// §5: the popover auto-dismisses after 4 s, and hovering cancels the timer.
         static let downloadsAutoDismiss: TimeInterval = 4.0
 
@@ -257,9 +261,9 @@ extension Tokens {
         /// brightens instead.
         static let agentSpark = MotionSpec(2.60, .linear)
         /// A Luna Control question dropping from the page's top edge, and
-        /// going back up once answered; the working capsule and the agent's
-        /// pointer fading in and out, and the pointer gliding to where the
-        /// agent acts next. Ease-out: it arrives and settles. A page toast
+        /// going back up once answered; the activity pills and the agent's
+        /// pointer fading in and out, a dropped pill sliding to its corner,
+        /// and the pointer gliding to where the agent acts next. Ease-out: it arrives and settles. A page toast
         /// (`PageToastView`) drops in and goes back up on it too, so the two
         /// things that come down from the page's top edge move alike.
         static let agentSheet = MotionSpec(0.25, .easeOut)

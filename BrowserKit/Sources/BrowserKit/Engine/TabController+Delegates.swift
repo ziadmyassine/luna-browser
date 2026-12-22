@@ -60,6 +60,7 @@ extension TabController: WKNavigationDelegate {
         ContentBlocker.shared.apply(
             to: webView.configuration.userContentController, host: url.host(), scope: sitePermissions
         )
+        ContentBlocker.shared.noteNavigation()
         // §17.2. The rule lists above are swapped per navigation; the YouTube
         // script has to be too, and for the same reason — "disable blocking here"
         // has to mean here.

@@ -4,8 +4,8 @@
 //
 //  Every call one agent session has made since launch, newest first, as a
 //  pop-out standing on that session's activity pill: the house shape of
-//  History and Downloads, growing up out of the page's corner. Live while it
-//  is open.
+//  History and Downloads, growing out of the page's corner, up from a bottom
+//  one and down from a top one. Live while it is open.
 //
 
 import AppKit
@@ -16,6 +16,8 @@ final class ControlActivityController: PopoutController {
     private unowned let service: ControlService
     /// The session whose calls the list shows.
     var agent: String?
+    /// Which way the list grows from its pill, set before each present.
+    var edge = PopoutEdge.above
 
     init(service: ControlService) {
         self.service = service
@@ -23,7 +25,7 @@ final class ControlActivityController: PopoutController {
     }
 
     override func makePanel(in root: NSView) -> PopoutPanelView {
-        ControlActivityPanel(frame: root.bounds)
+        ControlActivityPanel(frame: root.bounds, edge: edge)
     }
 
     override func panelDidAppear(_ panel: PopoutPanelView) {
@@ -61,8 +63,8 @@ final class ControlActivityPanel: PopoutPanelView {
     private let empty = NSTextField(labelWithString: String(localized: "Nothing yet."))
     private let title = NSTextField(labelWithString: String(localized: "Activity"))
 
-    init(frame frameRect: NSRect) {
-        super.init(frame: frameRect, size: Tokens.Metric.historyPanel, edge: .above)
+    init(frame frameRect: NSRect, edge: PopoutEdge = .above) {
+        super.init(frame: frameRect, size: Tokens.Metric.historyPanel, edge: edge)
         build()
     }
 

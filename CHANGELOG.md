@@ -5,6 +5,41 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.10 — 2026-12-21
+
+### 2026-12-21
+
+- **One Luna Control marker, and you can move it**: while an agent worked on a page, a capsule at the page's foot and the activity pill in its corner said the same thing, and both blocked clicks on the page under them. The capsule is gone: the activity pill now has Take Over and Hand Back, only the pill itself takes clicks, and you can drag it to any corner of the page. Luna remembers the corner.
+- **Extensions start only in Spaces you open**: Luna used to start every extension in every Space at launch, so a password manager you use in two Spaces ran twice, even when you had not opened one of the Spaces for days. A Space's extensions now start the first time you show that Space, and keep running until you quit. Measured with copies of Bitwarden and 1Password in two Spaces, one of them shown: 596 MB of extension processes before, 298 MB after.
+
+### 2026-12-19
+
+- **Password managers use less memory**: Luna opened an extension's popup out of sight whenever the extension asked which of its pages were open, which Bitwarden and 1Password do as they start, and never closed it. That kept their background process running between wakes and growing each minute. The popup now opens only when you click its button. Measured with copies of Bitwarden and 1Password in two Spaces for 10 minutes: 931 MB on average before, 389 MB after.
+- **Extensions keep working in open tabs after a restart**: when Luna restarted an extension's background to free memory, the extension stopped answering in tabs that were already open until they were reloaded. Luna now leaves an extension running while it is active in a tab you have loaded, and restarts it once that tab is closed or asleep.
+- **Closed tabs stay closed after a relaunch**: closing the last tab in a folder, which is what happens each time an agent closes its tab in its own folder, left the tab open on disk, so it came back as a loose tab in the Space every time Luna started. It now goes to the archive like any other closed tab.
+
+## 0.4.9 — 2026-12-19
+
+### 2026-12-19
+
+- **A leaking extension is restarted, for real this time**: 0.4.8's 400 MB limit on an extension's background never took effect, because Luna only looked for the extension's process in the moments its page was loaded, and WebKit unloads idle extension pages every half minute while their process keeps growing. Luna now notes the process whenever the extension talks to it, so Bitwarden's background is restarted at about 400 MB instead of passing 1 GB. The memory line in the log now lists each extension process.
+
+## 0.4.8 — 2026-12-19
+
+### 2026-12-19
+
+- **Keep a tab awake**: right-click a tab and choose Keep Awake to keep it loaded for 1 hour, 4 hours or always, so it does not reload when you go back to it. The submenu says when the tab goes to sleep ("Sleeps in 12 min") and how much memory it uses. A tab you keep awake shows a cup in the sidebar, and is not archived while it is kept. Choosing it for a tab that is already asleep does not reload it: it stays awake from the next time you open it. Also in View ▸ Keep Tab Awake… and the Command Bar. When the Mac runs out of memory, Luna can still put a kept tab to sleep, and the submenu says so.
+- **See a tab's memory and sleep time on hover**: rest the pointer on a tab in the sidebar for a moment and a card beside it shows the tab's site, when it goes to sleep, and how much memory it uses.
+
+### 2026-12-18
+
+- **A leaking extension is restarted**: an extension whose background grows past 400 MB is restarted, and when the Mac runs short of memory Luna sends idle extensions away until they are needed. Bitwarden's background grew by about 50 MB a minute until it passed 1 GB.
+- **Extensions start when they are needed**: Luna used to start every extension's background at launch, in every Space, and keep it running. Extensions now start when something they listen for happens, as in Chrome, so an idle extension uses no memory.
+- **No more crash when a password manager's app quits**: an extension talking to an app on this Mac (1Password, Bitwarden) could crash Luna if it sent a message just after the app had quit or been stopped. The extension now sees the connection close, as in Chrome.
+- **Fewer tabs stay awake when the Mac is short of memory**: while memory is free, the tab in front and the 7 you used last stay loaded, and others sleep 30 minutes after you leave them. Once macOS reports memory pressure, only the tab in front and 2 more stay loaded, and others sleep 5 minutes after you leave them, until macOS says memory is back to normal. A sleeping tab reloads when you open it.
+- **Tabs an agent opens or works in count toward the same limit**: a Luna Control agent waking or opening a tab used to add one more loaded page on top of yours. Its tabs now count like tabs you open, so the tab you used longest ago goes to sleep instead.
+- **Sleeping tabs use less memory**: a sleeping tab kept part of its page's state in memory. It now keeps only its address, history and title, as after a relaunch.
+
 ### 2026-12-17
 
 - **Split view** (§10): two tabs side by side in one window. Drag a tab from the sidebar onto the page, choose Split with Current Tab in a tab's menu, or ⌥-click a link. Each pane has its own bar with back, the address, reload, Swap and Close. The split is one row in the sidebar, and it comes back after you quit and reopen Luna.

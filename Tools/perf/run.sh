@@ -8,6 +8,8 @@
 #   ./Tools/perf/run.sh page       what Luna's stack adds to a page load
 #   ./Tools/perf/run.sh blocking   §17.1's fetch-convert-compile, against a heartbeat
 #   ./Tools/perf/run.sh ui         the command bar and sidebar budgets only
+#   ./Tools/perf/run.sh soak       extensions + live pages for 10 min: does anything grow?
+#                                  (SOAK_FROM, SOAK_PAGES, SOAK_MINUTES, SOAK_SHOWN; see run_soak)
 #
 # Every run appends its summary lines to docs/PERF.md with the date and the
 # machine, which is the whole point: one number is a reading, two are a trend
@@ -85,12 +87,81 @@ run_ui() {
     tee -a "$LOG" < /tmp/luna-perf-ui.txt
 }
 
+# Extensions and live pages for minutes, every process sampled every 30 s;
+# any process growing faster than 20 MB/min fails it. It copies the extensions
+# and database of SOAK_FROM (default: your installed Luna's, read only) into a
+# scratch home, and the copy is all it opens.
+#
+# It is an app, not this script's child, because that is what keeps it off the
+# screen and out of your profile: an ad-hoc signed LSUIElement bundle with a
+# bundle ID of its own, opened in the background with CFFIXED_USER_HOME.
+# cfprefsd does not honour CFFIXED_USER_HOME, so the bundle ID is also what
+# keeps its defaults apart from Luna's, and that domain is deleted afterwards.
+run_soak() {
+    FROM=${SOAK_FROM:-"$HOME/Library/Application Support/dev.novapps.luna"}
+    PAGES=${SOAK_PAGES:-6}
+    MINUTES=${SOAK_MINUTES:-10}
+    ID="dev.novapps.luna.perf.soak.$$"
+    WORK=$(mktemp -d -t luna-perf-soak)
+    SOAKSUPPORT="$WORK/home/Library/Application Support/dev.novapps.luna"
+    BUNDLE="$WORK/LunaPerfSoak.app"
+    LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    echo "== soak: extensions from $FROM, $PAGES live pages, $MINUTES min =="
+
+    mkdir -p "$SOAKSUPPORT" "$BUNDLE/Contents/MacOS"
+    [ -d "$FROM/Extensions" ] && cp -R "$FROM/Extensions" "$SOAKSUPPORT/"
+    # The database and its WAL, copied rather than opened: a reader still
+    # writes the -shm, and the live one belongs to the running Luna.
+    for file in luna.sqlite luna.sqlite-wal luna.sqlite-shm; do
+        [ -f "$FROM/$file" ] && cp "$FROM/$file" "$SOAKSUPPORT/"
+    done
+    defaults export "${SOAK_DEFAULTS:-dev.novapps.luna}" "$SOAKSUPPORT/defaults.plist" 2>/dev/null || true
+
+    cp "$BIN" "$BUNDLE/Contents/MacOS/LunaPerf"
+    cat > "$BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$ID</string>
+<key>CFBundleExecutable</key><string>LunaPerf</string>
+<key>CFBundleName</key><string>LunaPerf Soak</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+</dict></plist>
+PLIST
+    codesign -s - --force "$BUNDLE" 2>/dev/null
+
+    cleanup_soak() {
+        pkill -f "$BUNDLE/Contents/MacOS/LunaPerf" 2>/dev/null || true
+        defaults delete "$ID" 2>/dev/null || true
+        "$LSREGISTER" -u "$BUNDLE" 2>/dev/null || true
+        # Anything WebKit or Foundation put under the real home despite the
+        # scratch one is keyed by the bundle ID, so it is this run's alone.
+        rm -rf "$HOME/Library/WebKit/$ID" "$HOME/Library/Caches/$ID" "$HOME/Library/HTTPStorages/$ID" \
+            "$HOME/Library/Preferences/$ID.plist" "$HOME/Library/Saved Application State/$ID.savedState"
+        rm -rf "$WORK"
+    }
+    trap cleanup_soak EXIT INT TERM
+
+    open -g -n -j --env CFFIXED_USER_HOME="$WORK/home" --stdout "$WORK/soak.log" --stderr "$WORK/soak.err" \
+        "$BUNDLE" --args soak "$SOAKSUPPORT" "$PAGES" "$MINUTES" 30 ${SOAK_SHOWN:-all}
+    # `open` returns at once; the run is over when the app is.
+    sleep 5
+    while pgrep -f "$BUNDLE/Contents/MacOS/LunaPerf" >/dev/null; do sleep 10; done
+    grep -v "^SOAKSAMPLE" "$WORK/soak.log" | tee -a "$LOG"
+    [ -n "$SOAK_SAMPLES" ] && grep "^SOAKSAMPLE" "$WORK/soak.log" > "$SOAK_SAMPLES"
+    cleanup_soak
+    trap - EXIT INT TERM
+}
+
 case "$WHAT" in
     tabs) run_tabs ;;
     launch) run_launch ;;
     page) run_page ;;
     blocking) run_blocking ;;
     ui) run_ui ;;
+    soak) run_soak ;;
     *) run_tabs; run_launch; run_page; run_blocking; run_ui ;;
 esac
 
@@ -102,7 +173,7 @@ rm -rf "$PERFHOME"
 $(( $(sysctl -n hw.memsize) / 1073741824 )) GB, macOS $(sw_vers -productVersion)"
     echo ""
     echo '```'
-    grep -E "^(LAUNCH|INTERACTIVE|PHASES|IDLE|TABS|HIBERNATED|PAGE|BLOCKING|PERF) " "$LOG" \
+    grep -E "^(LAUNCH|INTERACTIVE|PHASES|IDLE|TABS|HIBERNATED|PAGE|BLOCKING|PERF|SOAK) |^\|" "$LOG" \
         || echo "(no summary lines — see the run output)"
     echo '```'
 } >> "$ROOT/docs/PERF.md"

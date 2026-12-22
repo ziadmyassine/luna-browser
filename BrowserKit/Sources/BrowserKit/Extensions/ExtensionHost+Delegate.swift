@@ -187,6 +187,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
     ) {
         nonisolated(unsafe) let message = message
         nonisolated(unsafe) let reply = replyHandler
+        noteBackgroundProcess(of: extensionContext)
         guard let name = applicationIdentifier, name != ExtensionShim.application else {
             Task { reply(await answerShim(message, from: extensionContext), nil) }
             return
@@ -219,6 +220,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext,
         completionHandler: @escaping ((any Error)?) -> Void
     ) {
+        noteBackgroundProcess(of: extensionContext)
         switch port.applicationIdentifier {
         case ExtensionSocket.name:
             ExtensionSocket.connect(port, from: extensionContext.uniqueIdentifier)

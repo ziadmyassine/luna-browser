@@ -309,6 +309,91 @@ struct ExtensionShimTests {
     }
 }
 
+// MARK: - Popups
+
+extension ExtensionShimTests {
+
+    /// `runtime.getContexts` lists a popup only while it is on screen. The
+    /// action's `popupWebView` builds and loads the popup when first read, so
+    /// asking it whether a popup was open put the popup up, unseen, for good:
+    /// Bitwarden's held 140 MB and kept its process from ending between wakes.
+    @Test func askingForContextsLeavesThePopupClosed() async throws {
+        let (manager, browser, dataStore) = try await popupProbe(worker: Self.contextsWorker)
+        defer { Self.remove(dataStore) }
+        try await waitUntil { browser.reports["contexts"] != nil }
+        try await Task.sleep(for: .seconds(2))
+        #expect(browser.reports["contexts"] == "BACKGROUND")
+        #expect(browser.reports["popup"] == nil, "the popup page never loaded")
+        manager.tearDown()
+    }
+
+    @Test func aPopupOnScreenIsAmongTheContexts() async throws {
+        let ui = ShownPopupUI()
+        let (manager, browser, dataStore) = try await popupProbe(worker: Self.contextsWorker, ui: ui) { manager, id, space in
+            ui.shown = { asked, askedSpace in
+                asked == id && askedSpace == space ? manager.context(id, inSpace: space)?.action(for: nil) : nil
+            }
+        }
+        defer { Self.remove(dataStore) }
+        try await waitUntil { browser.reports["contexts"] != nil }
+        #expect(browser.reports["contexts"] == "BACKGROUND,POPUP")
+        manager.tearDown()
+    }
+
+    /// An extension with a popup, installed in a fresh Space. `prepare` runs
+    /// before the install, once the extension's id is known.
+    private func popupProbe(
+        worker: String,
+        ui: (any ExtensionUI)? = nil,
+        prepare: (ExtensionManager, String, UUID) -> Void = { _, _, _ in }
+    ) async throws -> (ExtensionManager, ShimProbeBrowser, WKWebsiteDataStore) {
+        let (store, spaceID) = try await makeTemporaryStoreWithSpace()
+        let library = ExtensionLibrary(root: temporaryDirectory().appending(path: "Extensions"))
+        let dataStore = WKWebsiteDataStore(forIdentifier: UUID())
+        let browser = ShimProbeBrowser(space: spaceID)
+        let manager = ExtensionManager(store: store, library: library)
+        manager.browser = browser
+        manager.ui = ui
+        _ = manager.controller(forSpace: spaceID, dataStore: dataStore)
+        let folder = try Self.write(manifest: Self.popupManifest, background: worker, extra: [
+            "popup.html": #"<!doctype html><script src="popup.js"></script>"#,
+            "popup.js": #"chrome.tabs.create({ url: "https://example.com/?popup=loaded" });"#
+        ])
+        let request = try await manager.prepareInstall(from: folder)
+        prepare(manager, request.id, spaceID)
+        try await manager.install(request, granting: request.grantingEverything, inSpace: spaceID)
+        return (manager, browser, dataStore)
+    }
+
+    static let popupManifest = """
+    {
+      "manifest_version": 3,
+      "name": "Luna Popup Probe",
+      "version": "1.0",
+      "background": { "service_worker": "background.js" },
+      "action": { "default_popup": "popup.html" },
+      "host_permissions": ["https://example.com/*"]
+    }
+    """
+
+    static let contextsWorker = """
+    const report = (key, value) => chrome.tabs.create({ url: "https://example.com/?" + key + "=" + encodeURIComponent(value) });
+    chrome.runtime.getContexts({}).then((all) => report("contexts", all.map((c) => c.contextType).sort().join(",")),
+      (e) => report("contexts", "error: " + e.message));
+    """
+}
+
+/// A UI that puts no popup up and answers which one is shown as told.
+@MainActor
+private final class ShownPopupUI: ExtensionUI {
+    var shown: (String, UUID) -> WKWebExtension.Action? = { _, _ in nil }
+    func extensionActionDidUpdate(_ action: WKWebExtension.Action, extensionID: String, spaceID: UUID) {}
+    func extensionsDidLoad(inSpace spaceID: UUID) {}
+    func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws {}
+    func shownPopup(extensionID: String, spaceID: UUID) -> WKWebExtension.Action? { shown(extensionID, spaceID) }
+    func promptForAccess(_ prompt: ExtensionPermissionPrompt) async -> Set<String> { [] }
+}
+
 /// One window in one Space with one tab, keeping what the probe reports.
 @MainActor
 private final class ShimProbeBrowser: ExtensionBrowser {

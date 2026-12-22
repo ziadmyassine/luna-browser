@@ -79,7 +79,7 @@ struct SplitModelTests {
     }
 }
 
-/// `v20`'s `splits` table.
+/// `v21`'s `splits` table.
 @Suite("Split store (§10.4)")
 struct SplitStoreTests {
 

@@ -56,6 +56,17 @@ final class ExtensionsCenter: ExtensionUI {
 
     private struct WeakView { weak var view: NSView? }
 
+    /// The popup last put on screen, for the host's question of whether one is
+    /// open: a closed popover reads as not shown, as does one WebKit let go.
+    private var shown: ShownPopup?
+
+    private struct ShownPopup {
+        weak var popover: NSPopover?
+        let action: WKWebExtension.Action
+        let extensionID: String
+        let spaceID: UUID
+    }
+
     func attach(_ session: BrowserSession) {
         guard let manager = session.extensions else { return }
         self.session = session
@@ -207,6 +218,10 @@ final class ExtensionsCenter: ExtensionUI {
         announce()
     }
 
+    func extensionsDidLoad(inSpace spaceID: UUID) {
+        announce()
+    }
+
     /// WebKit's own popover, on the button that was pressed — or, for a popup
     /// nobody pressed a button for, on the key window's extensions button.
     func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws {
@@ -220,6 +235,12 @@ final class ExtensionsCenter: ExtensionUI {
         popover.behavior = .transient
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: anchor.isFlipped ? .maxY : .minY)
         pressedAnchor = nil
+        shown = ShownPopup(popover: popover, action: action, extensionID: extensionID, spaceID: spaceID)
+    }
+
+    func shownPopup(extensionID: String, spaceID: UUID) -> WKWebExtension.Action? {
+        guard let shown, shown.popover?.isShown == true, shown.extensionID == extensionID, shown.spaceID == spaceID else { return nil }
+        return shown.action
     }
 
     private func popupAnchor() -> NSView? {

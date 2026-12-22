@@ -227,22 +227,26 @@ hands off the mouse, before changing anything under "Trusted input".
   taken, since that would take their first responder; it gets page events
   instead, the agent's own tabs as well as the user's.
 - Looking at a page an agent is working on does not stop it: the user
-  watches. A capsule at the foot of the page says "*agent* is working", with
-  the folder's tinted rim and spark, and the agent's pointer, an arrowhead in
-  its app's colour outlined in white with a pill of that colour under it
-  saying "*agent* is working…" (redrawn 2026-09-29, after shared-cursor apps),
-  glides to wherever it clicks, hovers, types or drags; a click sends a ring
-  out from its tip. **Take Over** on the capsule, a pill whose corner runs with the
-  capsule's, pauses the agent and **Resume** hands the page back. While
-  the agent is paused its next call waits, so Resume lets that same call
-  through and the agent carries on. A tab the agent is acting on is outlined
-  in the sidebar with its folder's rim and spark, as long as the folder's
-  spark runs. The capsule shows only while the
-  agent is acting on the page (and for 8 s after its last call, so the model
-  thinking between calls does not make it flicker), or while it is paused
-  there. The capsule and the
-  question's sheet are Liquid Glass that takes its light or dark look from the
-  page's own colour, as the page bar does, so their text reads on any site.
+  watches. The agent's pointer, an arrowhead in its app's colour outlined in
+  white with a pill of that colour under it saying "*agent* is working…"
+  (redrawn 2026-09-29, after shared-cursor apps), glides to wherever it
+  clicks, hovers, types or drags; a click sends a ring out from its tip. It
+  lets every click through to the page. The session's activity pill (see
+  *Activity log*) is the one other marker over the page: while the session
+  acts on the page in front (and for 8 s after its last call, so the model
+  thinking between calls does not make it flicker), or is paused there, the
+  pill carries **Take Over**, a pill whose corner runs with the outer one's.
+  Take Over pauses the agent; the pill then shows the rover in place of
+  the call (VoiceOver reads *You're driving*), and **Hand Back** or `⌘↩`
+  gives the page back. While the agent is paused its
+  next call waits, so Hand Back lets that same call through and the agent
+  carries on. A tab the agent is acting on is outlined in the sidebar with
+  its folder's rim and spark, as long as the folder's spark runs. The pill
+  and the question's sheet are Liquid Glass that takes its light or dark
+  look from the page's own colour, as the page bar does, so their text reads
+  on any site. Until 2026-12-21 a second capsule at the page's foot said
+  "*agent* is working" and held Take Over; it said what the pill says and
+  covered the page beside it, so it went.
 - If the user shows the tab while a call is running, the next event is
   refused.
 - WebKit passes keys the page did not handle to `NSApp.sendEvent`, where the
@@ -309,8 +313,8 @@ shows its words and each step as it goes. Writing while it works goes to it
 at once; the field's button is Stop meanwhile. Its folder is named after the
 task (`name_task`), its tabs wear the rover while it works and a raised hand
 while it waits on the user, and its pointer on the page is the rover. Taking
-over from the capsule at the page's foot reads *You're driving*; **Hand Back**
-or `⌘↩` lets it carry on. Code: `Luna/Features/Agent`.
+over from its activity pill puts the rover on the pill; **Hand Back** or
+`⌘↩` lets it carry on. Code: `Luna/Features/Agent`.
 
 It needs Luna Control on (the empty panel offers to turn it on) and one of
 two engines, each run as the user on their own plan (`AgentEngine`):
@@ -469,7 +473,7 @@ in the activity log as `download`.
 - **Luna → Stop All Agents** does the same for every client until **Resume
   Agents**. It works even with the setting off.
 - Selecting one of the agent's own tabs does not take it over; **Take Over**
-  on the page's capsule does, and it is a pause like the one above.
+  on its activity pill does, and it is a pause like the one above.
 - Holds last until resumed or until Luna quits.
 
 ### Uploads from disk
@@ -579,17 +583,30 @@ text is counted, not kept, and script is scrubbed and cut to 200 characters.
 Past 4 MB the file rolls to `activity.1.jsonl`. Settings shows the last
 twenty calls.
 
-While an agent works, and for eight seconds after its last call, the page's
-bottom trailing corner carries a glass pill with the app's icon, the name of
-its folder, and its newest call in words ("Go to developer.apple.com", "Type
-12 characters"; element refs are left out). Two sessions at work are two
-pills, one above the other, the session that started first lowest. A pill is
-a button: it opens that session's calls since launch, newest first, as a
-pop-out standing on it and titled with the folder's name, each row with the
-call, its site, when, and how it ended (running, declined, failed, stopped).
-The list updates while it is open, and the pill stays while the list does
-(`ControlActivity`, `ControlActivityPill`, `ControlActivityList`). It is kept
-in memory only; the file above is the record.
+While an agent works, and for eight seconds after its last call, a corner of
+the page carries a glass pill with the app's icon, the name of its folder,
+and its newest call in words ("Go to developer.apple.com", "Type 12
+characters"; element refs are left out), and Take Over while the session is
+on the page in front (above). It is Luna Control's only marker over the
+page. Two sessions at work are two pills stacked from the corner, the
+session that started first in it. A pill is a button: it opens that
+session's calls since launch, newest first, as a pop-out standing on it and
+titled with the folder's name, each row with the call, its site, when, and
+how it ended (running, declined, failed, stopped). The list grows up from a
+bottom corner and down from a top one, updates while it is open, and the
+pill stays while the list does (`ControlActivity`, `ControlActivityPill`,
+`ControlActivityList`). It is kept in memory only; the file above is the
+record.
+
+The pill starts in the bottom trailing corner. Dragging it past
+`dragThreshold` moves it, and letting go slides the stack to the nearest of
+the page's four corners; Luna keeps that corner for every window
+(`control.pillCorner` in the user defaults). A drag is never a click, on the
+pill or on its Take Over. In a top corner the stack stands under the bar,
+and under the find field, the question or a toast where one has dropped into
+its column (`ControlSurfaceView+Activity`). Only the pill's own capsule takes
+the pointer: beside it, and in its frame's corners outside the round ends,
+clicks reach the page.
 
 ## The Settings pane
 

@@ -30,19 +30,28 @@ public struct TabActivity: Sendable, Equatable {
     /// a paused song is worth less than the processes the system would kill.
     public var holdsNowPlaying: Bool
 
+    /// The user asked for this tab to stay awake (`Tab.keepAwake`).
+    public var keepAwake: KeepAwake?
+
     /// Playing audio or holding unsaved input: closing the web view would stop
     /// the one or drop the other, and neither comes back from
     /// `interactionState`. Hibernation and auto-archive both keep these.
     public var mustStayOpen: Bool { isAudible || hasUnsavedInput }
 
     public init(
-        id: UUID, lastActiveAt: Date, isAudible: Bool = false, hasUnsavedInput: Bool = false, holdsNowPlaying: Bool = false
+        id: UUID,
+        lastActiveAt: Date,
+        isAudible: Bool = false,
+        hasUnsavedInput: Bool = false,
+        holdsNowPlaying: Bool = false,
+        keepAwake: KeepAwake? = nil
     ) {
         self.id = id
         self.lastActiveAt = lastActiveAt
         self.isAudible = isAudible
         self.hasUnsavedInput = hasUnsavedInput
         self.holdsNowPlaying = holdsNowPlaying
+        self.keepAwake = keepAwake
     }
 }
 
@@ -86,6 +95,28 @@ public struct HibernationPolicy: Sendable, Equatable {
         self.pressureBudget = pressureBudget
     }
 
+    // MARK: - Profiles
+
+    /// While memory is free: eight awake, each kept half an hour after it was
+    /// left, so going back to a recent tab is a switch, not a reload.
+    public static let relaxed = HibernationPolicy(liveBudget: 8, idleThreshold: 30 * 60, pressureBudget: 3)
+
+    /// After macOS has asked for memory: the active tab and two more awake,
+    /// the rest asleep five minutes after they were left. An awake tab
+    /// measured 9 to 700 MB, so the gap between the profiles is up to 3.5 GB.
+    public static let tight = HibernationPolicy(liveBudget: 3, idleThreshold: 5 * 60, pressureBudget: 3)
+
+    /// Whether the last pressure event picks the profile. False keeps
+    /// `relaxed` whatever the system says; the immediate pressure sweeps in
+    /// `tabsToHibernate` apply either way.
+    public static let adaptsToPressure = true
+
+    /// The profile the ordinary sweep runs until the next pressure event:
+    /// `tight` from a warning or a critical event until macOS reports `.normal`.
+    public static func profile(after pressure: MemoryPressure) -> HibernationPolicy {
+        adaptsToPressure && pressure != .normal ? .tight : .relaxed
+    }
+
     /// Tabs that must keep their `WKWebView`.
     ///
     /// - Parameters:
@@ -97,16 +128,24 @@ public struct HibernationPolicy: Sendable, Equatable {
     ///   - pressure: `.warning` shrinks the budget to `pressureBudget`;
     ///     `.critical` collapses it to the visible tabs, because the alternative
     ///     is the system killing our WebContent processes for us.
+    ///   - now: when a `.until` keep-awake is measured against.
     public func keepAlive(
         live: [TabActivity],
         mru: [UUID],
         visible: Set<UUID>,
-        pressure: MemoryPressure = .normal
+        pressure: MemoryPressure = .normal,
+        now: Date = Date()
     ) -> Set<UUID> {
         // `mustStayOpen` survives memory pressure: stopping the music or
         // dropping a half-typed reply is a bug the user can see.
         var keep = Set(live.filter(\.mustStayOpen).map(\.id)).union(visible)
-        if pressure != .critical { keep.formUnion(live.filter(\.holdsNowPlaying).map(\.id)) }
+        // A paused song and a tab the user asked to keep awake both give way
+        // to critical pressure: the alternative is macOS killing WebContent
+        // processes itself, the kept tab's included, with no snapshot taken.
+        if pressure != .critical {
+            keep.formUnion(live.filter(\.holdsNowPlaying).map(\.id))
+            keep.formUnion(live.filter { $0.keepAwake?.holds(at: now) == true }.map(\.id))
+        }
         switch pressure {
         case .normal: keep.formUnion(mru.prefix(liveBudget))
         case .warning: keep.formUnion(mru.prefix(pressureBudget))
@@ -124,10 +163,31 @@ public struct HibernationPolicy: Sendable, Equatable {
         now: Date,
         pressure: MemoryPressure = .normal
     ) -> [UUID] {
-        let keep = keepAlive(live: live, mru: mru, visible: visible, pressure: pressure)
+        let keep = keepAlive(live: live, mru: mru, visible: visible, pressure: pressure, now: now)
         return live
             .filter { !keep.contains($0.id) }
             .filter { pressure != .normal || now.timeIntervalSince($0.lastActiveAt) >= idleThreshold }
             .map(\.id)
+    }
+
+    /// When the ordinary sweep will put this live tab to sleep if nothing
+    /// changes, never earlier than `now`; nil if it will not. Nil for a
+    /// visible tab, an audible one, one with unsaved input, one holding Now
+    /// Playing, one kept awake for good or one inside the live budget. A
+    /// `.until` keep-awake defers the date to its end.
+    ///
+    /// The sweep runs every 60 s with 30 s tolerance, so the tab goes up to
+    /// 90 s after this. Memory pressure can take it sooner.
+    public func expectedSleep(of tab: TabActivity, mru: [UUID], visible: Set<UUID>, now: Date) -> Date? {
+        guard !visible.contains(tab.id), !tab.mustStayOpen, !tab.holdsNowPlaying,
+              !mru.prefix(liveBudget).contains(tab.id)
+        else { return nil }
+        var sleep = tab.lastActiveAt.addingTimeInterval(idleThreshold)
+        switch tab.keepAwake {
+        case .always: return nil
+        case let .until(end): sleep = max(sleep, end)
+        case nil: break
+        }
+        return max(sleep, now)
     }
 }

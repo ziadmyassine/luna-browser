@@ -214,6 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // memory-pressure source. Before the first tab, so the budget is never
         // briefly unenforced.
         session.installLifecycle()
+        // Where the memory is, in the unified log (`MemoryTelemetry.swift`).
+        MemoryTelemetry.shared.start(session: session)
         processHealth = ProcessHealthWatch { [weak self] in self?.windows.map(\.session) ?? [] }
         let control = ControlService(session: session)
         control.update()

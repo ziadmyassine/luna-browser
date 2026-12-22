@@ -13,6 +13,7 @@ Tools/perf/run.sh launch     # cold launch, to interactive, + the idle cost of a
 Tools/perf/run.sh page       # what Luna's own stack adds to a page load
 Tools/perf/run.sh blocking   # §17.1's fetch-convert-compile, against a heartbeat
 Tools/perf/run.sh ui         # command bar, a keystroke in it, sidebar frame cost (the opt-in XCTests)
+Tools/perf/run.sh soak       # extensions + 6 live pages for 10 min; fails on anything growing > 20 MB/min
 Tools/ranking-check.sh       # §9.3's 30-page ranking check, against this Mac's history, read-only
 make instruments             # §19.5: Time Profiler, Allocations, Leaks over `page`, appends a dated block
 ```
@@ -619,6 +620,8 @@ Return to loaded, in ms:
 **Tab switching.** A hibernated tab reloads its page, so §19.2's budget went from 4 live tabs
 to 8 and its idle threshold from 5 to 30 minutes, measured from when the tab was left. At
 the 808 MB measured for 6 live tabs, eight is about 1.1 GB, inside §19.1's 3.5 GB.
+Under memory pressure (from a macOS warning until it reports normal) the sweep goes back to
+3 live tabs and 5 minutes: `HibernationPolicy.tight`.
 
 ## §19.5 Instruments pass
 
@@ -695,6 +698,74 @@ keeps the session and preferences out of it.
 - If xctrace says *could not lock kperf*, or sits after *Target app exited* with nothing
   moving, a `DTServiceHub` from an earlier recording is holding on: `pkill -9 DTServiceHub`
   and run it again. A `spindump` in progress holds kperf too.
+
+## Soak: extensions and live pages over ten minutes
+
+`Tools/perf/run.sh soak` is the run that would have caught 2026-12-18's findings before the
+owner's Activity Monitor did. Every other scenario here measures a moment; this one
+measures a slope.
+
+What it runs: the installed extensions, loaded through BrowserKit's real
+`ExtensionManager` into every Space that has them on, and six live tabs (the six pages
+above) on those Spaces' extension controllers. No window, no activation, no Luna UI.
+Every process of the run is sampled every 30 s for 10 minutes (`phys_footprint` from
+`proc_pid_rusage`), labelled harness, tab, extension host, Networking or GPU, and the
+run **fails if any process grows faster than 20 MB/min** (least-squares slope over at
+least three samples). Pages and every extension but one measured 0 MB/min; the leaking
+host 35–57 MB/min in the 2026-12-18 bisect, so 20 sits between them.
+
+How it stays off the owner's screen and profile: the harness is wrapped in an ad-hoc
+signed `LSUIElement` app with a bundle ID of its own (`dev.novapps.luna.perf.soak.<pid>`),
+opened with `open -g -n -j` and `CFFIXED_USER_HOME` pointing at a scratch home. It copies
+`Extensions/`, `luna.sqlite` (+ WAL) and the `luna.extensions.*` defaults from
+`SOAK_FROM` (default: the installed Luna's folder, read only) and opens only the copies.
+cfprefsd ignores `CFFIXED_USER_HOME`, which is why the bundle ID is unique: its defaults
+domain is deleted afterwards, along with the scratch home and the app's LaunchServices
+record. Knobs: `SOAK_FROM`, `SOAK_PAGES`, `SOAK_MINUTES`, `SOAK_SHOWN` (how many Spaces, in sidebar order, a window stands in; the rest never load their extensions), `SOAK_DEFAULTS`, and
+`SOAK_SAMPLES=<file>` to keep the raw samples.
+
+Attribution is by owner, not by path. Every WebKit helper is matched to the harness by
+its resource coalition from `launchctl print pid/N` (Outlook, Raycast and Safari run
+WebContent processes on this Mac too; one of Raycast's, 156 MB, landed in `tabs`'
+after-hibernation total before this). The coalition, not the bundle ID, because a Luna
+built from the checkout and the installed one share `dev.novapps.luna`. `tabs` and
+`launch` use the same attribution now.
+
+### 2026-12-18 — Mac mini M4, 16 GB, macOS 26.5.2, origin/main at 421e638, the owner's 6 extensions in 2 Spaces
+
+Copies of the owner's extensions with their `extensionSpaces` rows and empty extension
+storage; release build of the harness.
+
+| Role | pid | Start | End | Peak | MB/min | |
+|---|---|---|---|---|---|---|
+| GPU | 41192 | 11 MB | 10 MB | 11 MB | -0.0 | |
+| Networking | 41191 | 38 MB | 28 MB | 38 MB | -1.4 | |
+| extension host (1Password) | 19 processes, each too short to judge | 153–190 MB | | | | |
+| extension host (Bitwarden) | 41259 | 254 MB | 796 MB | 797 MB | +59.6 | **over** |
+| extension host (Bitwarden) | 41476 | 266 MB | 795 MB | 795 MB | +58.4 | **over** |
+| extension host (Darkroom) | 2 processes, each too short to judge | 16 MB | | | | |
+| extension host (Docta) | 4 processes, each too short to judge | 19–22 MB | | | | |
+| extension host (Price Peek) | 1 process, too short to judge | 16 MB | | | | |
+| extension host (Proton Pass) | 2 processes, each too short to judge | 46–57 MB | | | | |
+| harness | 41184 | 219 MB | 121 MB | 219 MB | -2.5 | |
+| tab developer.mozilla.org | 41208 | 170 MB | 169 MB | 170 MB | -0.0 | |
+| tab en.wikipedia.org | 41193 | 56 MB | 56 MB | 57 MB | +0.0 | |
+| tab github.com | 41222 | 126 MB | 126 MB | 127 MB | -0.1 | |
+| tab news.ycombinator.com | 41201 | 35 MB | 35 MB | 35 MB | -0.1 | |
+| tab www.apple.com | 41215 | 67 MB | 66 MB | 67 MB | -0.0 | |
+| tab www.theverge.com | 41227 | 312 MB | 301 MB | 312 MB | -0.6 | |
+
+**FAIL: Bitwarden's background, one per Space, +58–60 MB/min**, 254 → 796 MB in ten
+minutes. Every tab, Networking, GPU and the harness are flat or shrinking.
+
+Also visible in the samples:
+- 1Password's background is a new process in each Space at every 60 s sample (t = 0, 60,
+  120 … 540), never seen twice. That matches the extension host's at-most-once-a-minute
+  background reload; the cause is not confirmed here. Not a leak either way.
+- Darkroom, Price Peek and Proton Pass are seen at t = 0 and never again.
+- In an earlier 10-minute run of the same setup, WebKit replaced each Bitwarden host
+  well short of the 1 GB seen in the real session (gone at 374 MB and 546 MB), and each
+  replacement grew again at 56–60 MB/min. The verdict was the same.
 
 ## Corrections to §19
 
@@ -777,3 +848,42 @@ ALLOC   WKWebViewConfiguration: none live
 LEAKS page x5: 288 leaks, 18816 bytes; roots: 3x ROOT CYCLE: <NSXPCConnection>; frames of Luna's code in leak stacks: 0
 HITCHES not recorded: Animation Hitches needs Luna's window on a display (docs/PERF.md, §19.5)
 ```
+
+### 2026-12-18 15:28 — Apple M4, 16 GB, macOS 26.5.2
+
+```
+SOAK start: 2 Space(s), 6 page(s), 11 extension context(s) [Darkroom, Docta, 1Password – Password Manager, Bitwarden Password Manager, Proton Pass: Free Password Manager, Proton Pass: Free Password Manager, Darkroom, Docta, Bitwarden Password Manager, Price Peek, 1Password – Password Manager], 10 min every 30 s, pid 41184
+| Role | pid | Start | End | Peak | MB/min | |
+|---|---|---|---|---|---|---|
+| GPU | 41192 | 11 MB | 10 MB | 11 MB | -0.0 |  |
+| Networking | 41191 | 38 MB | 28 MB | 38 MB | -1.4 |  |
+| extension host (1Password – Password Manager) | 19 processes, each too short to judge | 153–190 MB | | | | |
+| extension host (Bitwarden Password Manager) | 41259 | 254 MB | 796 MB | 797 MB | +59.6 | **over** |
+| extension host (Bitwarden Password Manager) | 41476 | 266 MB | 795 MB | 795 MB | +58.4 | **over** |
+| extension host (Darkroom) | 2 processes, each too short to judge | 16–16 MB | | | | |
+| extension host (Docta) | 4 processes, each too short to judge | 19–22 MB | | | | |
+| extension host (Price Peek) | 1 process, too short to judge | 16–16 MB | | | |  |
+| extension host (Proton Pass: Free Password Manager) | 2 processes, each too short to judge | 46–57 MB | | | | |
+| harness | 41184 | 219 MB | 121 MB | 219 MB | -2.5 |  |
+| tab developer.mozilla.org | 41208 | 170 MB | 169 MB | 170 MB | -0.0 |  |
+| tab en.wikipedia.org | 41193 | 56 MB | 56 MB | 57 MB | +0.0 |  |
+| tab github.com | 41222 | 126 MB | 126 MB | 127 MB | -0.1 |  |
+| tab news.ycombinator.com | 41201 | 35 MB | 35 MB | 35 MB | -0.1 |  |
+| tab www.apple.com | 41215 | 67 MB | 66 MB | 67 MB | -0.0 |  |
+| tab www.theverge.com | 41227 | 312 MB | 301 MB | 312 MB | -0.6 |  |
+SOAK FAIL 6 page(s), 11 extension context(s), 10 min: worst extension host (Bitwarden Password Manager) +59.6 MB/min (limit 20), 2 process(es) over
+```
+
+### 2026-12-21 — a Space's extensions load when it is first shown
+
+`run.sh soak` with `SOAK_PAGES=0 SOAK_MINUTES=5`, copies of Bitwarden and 1Password on in
+two Spaces, empty extension storage, no copied defaults. `SOAK_SHOWN=all` is how every
+Space loaded before; `SOAK_SHOWN=1` is the owner's case, one Space in use.
+
+| | Extension host processes | Their footprint |
+|---|---|---|
+| Both Spaces shown | 4 | 595–598 MB |
+| One Space shown | 2 | 296–317 MB |
+
+In both runs the hosts were up at the samples on the minute and gone at those on the
+half minute, a new pid each time; the figures are the samples with hosts up.

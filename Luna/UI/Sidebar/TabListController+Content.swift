@@ -137,20 +137,16 @@ extension TabListController {
         // site it had already left.
         let url = state?.url ?? tab.url
         let muted = mutedTabIDs.contains(tab.id)
-        let trailing: SidebarRowContent.Trailing
-        if hoveredRow.flatMap({ list[$0] }) == .tab(tab.id) {
-            trailing = .close
-        } else if needsYouTabs.contains(tab.id) {
-            trailing = .agent(needsYou: true)
-        } else if workingTabs[tab.id] != nil || astroTabs.contains(tab.id) {
-            trailing = .agent(needsYou: false)
-        } else if let devices = SidebarRowContent.Trailing.inUse(state) {
-            trailing = devices
-        } else if state?.isPlayingAudio == true || muted {
-            trailing = .audio(muted: muted)
-        } else {
-            trailing = .none
-        }
+        let keptAwake = keptAwakeTabIDs.contains(tab.id)
+        let trailing = SidebarRowContent.Trailing.Claims(
+            hovered: hoveredRow.flatMap { list[$0] } == .tab(tab.id),
+            needsYou: needsYouTabs.contains(tab.id),
+            agentWorking: workingTabs[tab.id] != nil || astroTabs.contains(tab.id),
+            devices: SidebarRowContent.Trailing.inUse(state),
+            audible: state?.isPlayingAudio == true,
+            muted: muted,
+            keptAwake: keptAwake
+        ).winner
         return SidebarRowContent(
             title: title.isEmpty ? URLPillView.domain(of: url) : title,
             // §3.4a: a chosen symbol replaces the favicon, so the row draws its symbol
@@ -164,7 +160,8 @@ extension TabListController {
             // once and kept — see `Tab.isDormant`.
             indent: list.group(ofTab: tab.id) == nil ? 0 : Tokens.Metric.groupIndent,
             trailingInset: list.group(ofTab: tab.id) == nil ? 0 : Tokens.Metric.groupMemberTrailingInset,
-            isDormant: tab.isDormant
+            isDormant: tab.isDormant,
+            keptAwake: keptAwake
         )
     }
 }
@@ -177,5 +174,28 @@ extension SidebarRowContent.Trailing {
         guard let state else { return nil }
         if state.camera != .off { return .devices(camera: true) }
         return state.microphone != .off ? .devices(camera: false) : nil
+    }
+
+    /// Everything that wants a tab row's one trailing slot.
+    struct Claims {
+        var hovered = false
+        var needsYou = false
+        var agentWorking = false
+        var devices: SidebarRowContent.Trailing?
+        var audible = false
+        var muted = false
+        var keptAwake = false
+
+        /// Who gets the slot, highest first: Close under the pointer, an agent
+        /// waiting on the user, an agent at work, the camera or microphone,
+        /// the speaker, and last the kept-awake cup.
+        var winner: SidebarRowContent.Trailing {
+            if hovered { return .close }
+            if needsYou { return .agent(needsYou: true) }
+            if agentWorking { return .agent(needsYou: false) }
+            if let devices { return devices }
+            if audible || muted { return .audio(muted: muted) }
+            return keptAwake ? .keptAwake : .none
+        }
     }
 }

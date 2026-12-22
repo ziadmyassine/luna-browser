@@ -140,6 +140,17 @@ final class MarkdownPageTests: XCTestCase {
         XCTAssertTrue(controller.state.isReading)
     }
 
+    /// The map is keyed by history items of a web view that hibernation threw
+    /// away, so keeping it only holds documents nothing can reach again.
+    func testHibernatingForgetsTheDocumentsHistoryShowed() async throws {
+        controller.load(try write("# Rendered"))
+        try await settle()
+        XCTAssertFalse(controller.markdownHistory.isEmpty)
+        controller.hibernate()
+        XCTAssertTrue(controller.markdownHistory.isEmpty)
+        controller.activate()
+    }
+
     func testTheOutlineListsTheSections() async throws {
         controller.load(try write("# Title\n\n## First\n\ntext\n\n## Second\n\ntext"))
         try await settle()

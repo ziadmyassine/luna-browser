@@ -341,12 +341,12 @@ final class BrowserSession {
     /// `⌘⇧T` are synchronous and an archived tab is the same row as an open one
     /// (§11.1: `archive` is a view over `tabs`, not a second table).
     var archived: [Tab]
+    /// Archived tabs restored without their `interactionState`, which is still
+    /// on disk: see `restored` and `keepsStoredSession`.
+    var archivedSessionsOnDisk: Set<UUID> = []
     /// Serialises tab writes — see `enqueue` in `BrowserSession+Tabs.swift`.
     var writeChain: Task<Void, Never>?
 
-    /// §19.2: the active tab plus the last seven — `HibernationPolicy` has
-    /// why eight. Anything playing audio is exempt as well, checked live.
-    static let liveTabBudget = 8
     private static let activeSpaceKey = "luna.activeSpaceID"
     /// What a tab with no URL of its own opens, which is only a popup —
     /// `window.open()` with nothing to open. `about:blank` is what the web
@@ -357,7 +357,8 @@ final class BrowserSession {
     // MARK: - Restore (§6.2, §19.4)
 
     /// Rebuilds the last session from SQLite. Tabs come back with their order,
-    /// their titles and their `interactionState` blobs — and no web views:
+    /// their titles and their `interactionState` blobs (archived tabs leave
+    /// theirs on disk until reopened) — and no web views:
     /// no `TabController` is created here, so a 30-tab relaunch costs one
     /// database read and zero WebContent processes.
     /// - Parameter isPrivate: §5.6. A private session keeps nothing outside its
@@ -375,7 +376,7 @@ final class BrowserSession {
         var splits: [Split] = []
         for space in spaces {
             // One query per Space, not two: the archive is the same table.
-            let all = try await store.tabs(inSpace: space.id, includeArchived: true)
+            let all = try await store.tabsLeavingArchivedSessions(inSpace: space.id)
             tabs[space.id] = all.filter { $0.archivedAt == nil }
             archived += all.filter { $0.archivedAt != nil }
             groups[space.id] = try await store.groups(inSpace: space.id)
@@ -395,6 +396,7 @@ final class BrowserSession {
         // before that rule has loose rows standing in it. Here rather than in a
         // schema migration: the fix is a folder and a run of `groupID`s, which
         // is this layer's arithmetic and not SQLite's.
+        session.archivedSessionsOnDisk = Set(archived.map(\.id))
         session.enfoldLooseSavedTabs()
         if !isPrivate {
             let extensions = ExtensionManager(

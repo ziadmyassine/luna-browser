@@ -87,6 +87,30 @@ final class ControlServiceTests: XCTestCase {
         XCTAssertNotNil(session.tab(users))
     }
 
+    /// A tab the agent closed stays closed across a quit. Its folder went
+    /// with it, and the archived row was written after the folder's delete,
+    /// naming a folder no longer on disk: the write failed on the foreign key
+    /// and the row stayed open, so every relaunch brought the page back as a
+    /// loose tab in the Space.
+    func testATabTheClientClosedDoesNotComeBackAfterARelaunch() async throws {
+        let session = try await session()
+        let service = makeService(session)
+        let opened = await service.perform(ControlCall(.openTab(URL(string: "about:blank"))), client)
+        XCTAssertFalse(opened.isError, text(opened))
+        let id = try XCTUnwrap(session.groups.first { $0.name == "Example Agent" }.flatMap {
+            session.members(ofGroup: $0.id).first?.id
+        })
+        let closed = await service.perform(ControlCall(tab: service.number(id), .closeTab), client)
+        XCTAssertFalse(closed.isError, text(closed))
+        await session.persist()
+        session.tearDown()
+
+        let relaunched = try await BrowserSession.restored(store: BrowserStore(path: directory.appending(path: "luna.sqlite")))
+        defer { relaunched.tearDown() }
+        XCTAssertNil(relaunched.tab(id), "the closed tab came back open after a relaunch")
+        XCTAssertFalse(relaunched.groups.contains { $0.name == "Example Agent" }, "the emptied folder came back")
+    }
+
     /// Two sessions of one app are two agents: a folder each, called by the
     /// session's name, numbered while a session has none, and following the
     /// name until the user renames the folder themselves.
@@ -113,6 +137,25 @@ final class ControlServiceTests: XCTestCase {
         _ = await service.perform(ControlCall(.listTabs), second)
         XCTAssertEqual(session.group(two)?.name, "Mine", "the user's name for the folder was replaced")
         XCTAssertEqual(service.shownActivity.map(\.agent).sorted(), ["one", "two"], "one pill for both sessions")
+    }
+
+    /// The pill of the session acting on the tab in front carries Take Over,
+    /// and Take Over pauses that session and gives the page back.
+    func testTakeOverOnThePillPausesAndResumesTheAgentInFront() async throws {
+        let session = try await session()
+        let users = session.newTab(url: try XCTUnwrap(URL(string: "data:text/html,%3Cp%3Ehi%3C/p%3E")))
+        let service = makeService(session)
+        let agent = ControlClient(rawName: "example-agent")
+        service.connectedSessions.insert(agent.session)
+        _ = await service.perform(ControlCall(tab: service.number(users), .javascript("1 + 1")), agent)
+        XCTAssertEqual(session.activeTabID, users)
+        XCTAssertEqual(service.shownActivity.first?.front, .working, "the agent's pill has no Take Over")
+
+        service.toggleTakeover()
+        XCTAssertEqual(service.holds[agent.session], .paused, "Take Over did not pause the agent")
+        XCTAssertEqual(service.shownActivity.first?.front, .paused)
+        service.toggleTakeover()
+        XCTAssertNil(service.holds[agent.session], "Hand Back did not resume the agent")
     }
 
     /// A loose tab of the user's that an agent acts on goes into the agent's

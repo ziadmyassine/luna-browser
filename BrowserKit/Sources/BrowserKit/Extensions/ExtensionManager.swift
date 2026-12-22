@@ -28,8 +28,26 @@ public final class ExtensionManager {
 
     private let store: BrowserStore
     private let library: ExtensionLibrary
+    /// Handed to every host; tests count the starts.
+    var backgroundStarter: BackgroundStarter = { await ExtensionHost.startBackground($0) }
+    /// Which process runs a context's background, and how big it is: the size
+    /// cap's two readings, replaced in tests.
+    var backgroundPID: (WKWebExtensionContext) -> pid_t? = { ExtensionFootprint.backgroundPID(of: $0) }
+    var footprint: (pid_t) -> UInt64? = { ExtensionFootprint.isWebContent($0) ? ProcessFootprint.of(pid: $0) : nil }
+    private var sizeTimer: Timer?
+    private var isCheckingSizes = false
+    private var hasCheckedSizes = false
     private var hosts: [UUID: ExtensionHost] = [:]
     private var installed: [String: Installed] = [:]
+    /// Spaces whose contexts wait for a window to show them. The same six
+    /// extensions on in two Spaces ran every background twice, one set in a
+    /// Space nobody had opened for days. Once shown a Space keeps them for the
+    /// session: unloading on a switch would restart each on the way back.
+    private var unshown: Set<UUID> = []
+    private var hasStarted = false
+    /// The last Space load queued. A Space shown while launch is still loading
+    /// waits its turn: loads close together failed some workers for good (§4).
+    private var spaceLoads: Task<Void, Never>?
 
     private struct Installed {
         var record: ExtensionRecord
@@ -67,6 +85,8 @@ public final class ExtensionManager {
         host.services = services
         host.store = store
         host.native = ExtensionNative(ownFolder: library.nativeHostsFolder)
+        host.backgroundStarter = backgroundStarter
+        host.backgroundPID = { [weak self] in self?.backgroundPID($0) }
         host.onGrantsChanged = { [weak self] id, grants in self?.remember(grants, for: id, inSpace: spaceID) }
         hosts[spaceID] = host
         host.sync()
@@ -76,6 +96,7 @@ public final class ExtensionManager {
     /// Reads what is installed and loads it, one context at a time, spaced
     /// out. Call once, after the first window is on screen (§4).
     public func start(spaces: [(id: UUID, dataStore: WKWebsiteDataStore, sharesSessions: Bool)]) async {
+        startSizeChecks()
         try? FileManager.default.removeItem(at: library.root.appending(path: ".staging"))
         for (record, rows) in (try? await store.installedExtensions()) ?? [] {
             var details: ExtensionDetails?
@@ -87,12 +108,12 @@ public final class ExtensionManager {
             )
         }
         for space in spaces {
-            let host = host(forSpace: space.id, dataStore: space.dataStore, sharesSessions: space.sharesSessions)
-            for (id, entry) in installed.sorted(by: { $0.value.record.installedAt < $1.value.record.installedAt }) {
-                guard let row = entry.spaces[space.id], row.isEnabled else { continue }
-                await load(id, into: host, grants: row.grants)
-                try? await Task.sleep(for: Self.launchStagger)
-            }
+            _ = host(forSpace: space.id, dataStore: space.dataStore, sharesSessions: space.sharesSessions)
+            if !isShown(space.id) { unshown.insert(space.id) }
+        }
+        hasStarted = true
+        for space in spaces where !unshown.contains(space.id) {
+            await queueLoad(ofSpace: space.id).value
         }
     }
 
@@ -104,6 +125,7 @@ public final class ExtensionManager {
     /// first web view, because only `start` and a switch load contexts into one.
     public func addSpace(_ spaceID: UUID, dataStore: WKWebsiteDataStore, sharesSessions: Bool = false) async {
         _ = host(forSpace: spaceID, dataStore: dataStore, sharesSessions: sharesSessions)
+        if hasStarted, !isShown(spaceID) { unshown.insert(spaceID) }
         let missing = extensions.filter { info in
             let rows = installed[info.id]?.spaces ?? [:]
             return rows[spaceID] == nil && (rows.isEmpty || rows.values.contains(where: \.isEnabled))
@@ -117,6 +139,7 @@ public final class ExtensionManager {
     /// A Space is being deleted: its contexts go, and so does the extension
     /// storage under its controller. Its database rows cascade with the Space.
     public func removeSpace(_ spaceID: UUID) async {
+        unshown.remove(spaceID)
         guard let host = hosts.removeValue(forKey: spaceID) else { return }
         host.tearDown()
         await host.removeStoredData(of: nil)
@@ -126,12 +149,23 @@ public final class ExtensionManager {
     /// Unloads every context, for a session going away. The hosts stay, so a
     /// web view built afterwards still gets its Space's controller.
     public func tearDown() {
+        sizeTimer?.invalidate()
+        sizeTimer = nil
         for host in hosts.values { host.tearDown() }
     }
 
-    /// The browser's windows or tabs changed shape.
+    /// The browser's windows or tabs changed shape. A Space a window has just
+    /// come to starts its extensions, after the switch is on screen.
     public func sync() {
         for host in hosts.values { host.sync() }
+        for spaceID in unshown where isShown(spaceID) {
+            unshown.remove(spaceID)
+            let load = queueLoad(ofSpace: spaceID)
+            Task {
+                await load.value
+                ui?.extensionsDidLoad(inSpace: spaceID)
+            }
+        }
     }
 
     public func tabDidChange(_ id: UUID, state: TabState) {
@@ -232,7 +266,7 @@ public final class ExtensionManager {
         // One Space at a time, spaced as `start` spaces them: loads close
         // together failed some workers for good (§4).
         var loaded = 0
-        for (space, row) in entry.spaces where row.isEnabled {
+        for (space, row) in entry.spaces where row.isEnabled && !unshown.contains(space) {
             guard let host = hosts[space] else { continue }
             if loaded > 0 { try? await Task.sleep(for: Self.launchStagger) }
             await load(request.id, into: host, grants: row.grants)
@@ -266,7 +300,7 @@ public final class ExtensionManager {
         row.isEnabled = enabled
         try await store.saveExtensionSpace(row)
         installed[id]?.spaces[spaceID] = row
-        guard let host = hosts[spaceID] else { return }
+        guard let host = hosts[spaceID], !unshown.contains(spaceID) else { return }
         if enabled { await load(id, into: host, grants: row.grants) } else { host.unload(id) }
     }
 
@@ -286,7 +320,7 @@ public final class ExtensionManager {
     /// wants after editing an unpacked copy, and what recovers a wedged one.
     public func reload(_ id: String) async {
         guard let entry = installed[id] else { return }
-        for (space, row) in entry.spaces where row.isEnabled {
+        for (space, row) in entry.spaces where row.isEnabled && !unshown.contains(space) {
             guard let host = hosts[space] else { continue }
             await load(id, into: host, grants: row.grants)
         }
@@ -323,4 +357,142 @@ public final class ExtensionManager {
         guard let webExtension = try? await WKWebExtension(resourceBaseURL: directory) else { return nil }
         return ExtensionDetails(webExtension, directory: directory)
     }
+}
+
+// MARK: - Spaces shown
+
+extension ExtensionManager {
+
+    @discardableResult
+    private func queueLoad(ofSpace spaceID: UUID) -> Task<Void, Never> {
+        let previous = spaceLoads
+        let next = Task {
+            await previous?.value
+            await loadEnabled(inSpace: spaceID)
+        }
+        spaceLoads = next
+        return next
+    }
+
+    /// Loads every extension on in `spaceID`, oldest install first, spaced out.
+    /// Rows are read as each load comes up, so one switched off meanwhile is
+    /// skipped and one a switch has already loaded is not loaded twice.
+    private func loadEnabled(inSpace spaceID: UUID) async {
+        let order = installed.sorted { $0.value.record.installedAt < $1.value.record.installedAt }.map(\.key)
+        for id in order {
+            guard let host = hosts[spaceID], host.contexts[id] == nil,
+                  let row = installed[id]?.spaces[spaceID], row.isEnabled else { continue }
+            await load(id, into: host, grants: row.grants)
+            try? await Task.sleep(for: Self.launchStagger)
+        }
+    }
+
+    /// A window stands in the Space. With no browser there are no windows to
+    /// wait for, and every Space counts as shown.
+    private func isShown(_ spaceID: UUID) -> Bool {
+        guard let browser else { return true }
+        return !browser.extensionWindows(inSpace: spaceID).ids.isEmpty
+    }
+}
+
+// MARK: - Memory
+
+extension ExtensionManager {
+
+    /// The most one extension background process may hold before it is
+    /// cycled. Measured 2026-12-18 with the owner's six extensions: the five
+    /// healthy ones stayed at or under 192 MB, while Bitwarden's process grew
+    /// 35 to 57 MB a minute from about 270 MB and passed 1 GB before WebKit
+    /// replaced it. Twice the largest healthy host leaves room for a busy
+    /// moment; with a check every two minutes a leak is stopped near 500 MB.
+    static let footprintCap: UInt64 = 400 << 20
+    static let sizeCheckInterval: TimeInterval = 120
+
+    /// Sends extension backgrounds away so macOS gets their memory back. Under
+    /// critical pressure every Space's; under a warning only those of Spaces
+    /// with no live tab, where nothing is using them. A persistent page, an
+    /// extension whose popup is open and one with content in a live tab
+    /// (`ExtensionHost.cycle`) are left running. The tab lifecycle calls this
+    /// from its own pressure handler.
+    public func relieve(_ pressure: MemoryPressure) async {
+        let spaces: [ExtensionHost]
+        switch pressure {
+        case .normal: return
+        case .warning: spaces = hosts.values.filter { !hasLiveTab(inSpace: $0.spaceID) }
+        case .critical: spaces = Array(hosts.values)
+        }
+        var cycled = 0
+        for host in spaces {
+            for (id, context) in host.contexts
+            where !context.webExtension.hasPersistentBackgroundContent && host.openPopupURL(of: context) == nil {
+                // Spaced as `start` spaces loads (§4).
+                if cycled > 0 { try? await Task.sleep(for: Self.launchStagger) }
+                if await host.cycle(id) { cycled += 1 }
+            }
+        }
+        let level = String(describing: pressure)
+        extensionLog.notice("memory pressure \(level, privacy: .public): cycled \(cycled) extension contexts")
+    }
+
+    /// Cycles every context whose background process is over `footprintCap`.
+    /// Contexts that share a process go together: the process is what is big.
+    func checkSizes() async {
+        guard !isCheckingSizes else { return }
+        isCheckingSizes = true
+        defer { isCheckingSizes = false }
+        if !hasCheckedSizes {
+            hasCheckedSizes = true
+            let contexts = hosts.values.flatMap(\.contexts.values)
+            let up = contexts.filter { backgroundPID($0) != nil }.count
+            extensionLog.notice("""
+                size cap: first check, \(contexts.count) contexts, \(up) with a background page up now, \
+                \(self.extensionProcesses().count) background processes known
+                """)
+        }
+        let processes = extensionProcesses()
+        for process in processes {
+            guard let host = hosts[process.spaceID], let bytes = footprint(process.pid), bytes > Self.footprintCap else { continue }
+            for id in process.extensionIDs {
+                let space = process.spaceID, pid = process.pid, megabytes = bytes >> 20
+                guard await host.cycle(id) else { continue }
+                extensionLog.notice(
+                    "size cap: cycled \(id, privacy: .public), process \(pid) held \(megabytes) MB, Space \(space, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    /// Each extension background process known now, with the extensions in
+    /// it. A process stays listed while its page is unloaded; see
+    /// `ExtensionHost.backgroundProcesses`.
+    public func extensionProcesses() -> [ExtensionProcess] {
+        hosts.values.flatMap { host in
+            for context in host.contexts.values { host.noteBackgroundProcess(of: context) }
+            return Dictionary(grouping: host.backgroundProcesses, by: \.value).map { pid, entries in
+                ExtensionProcess(pid: pid, extensionIDs: entries.map(\.key).sorted(), spaceID: host.spaceID)
+            }
+        }.sorted { ($0.spaceID.uuidString, $0.pid) < ($1.spaceID.uuidString, $1.pid) }
+    }
+
+    private func startSizeChecks() {
+        guard sizeTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.sizeCheckInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.checkSizes() }
+            }
+        }
+        // §19.6: nothing here is worth waking an idle Mac on the second.
+        timer.tolerance = 30
+        sizeTimer = timer
+    }
+
+    private func hasLiveTab(inSpace spaceID: UUID) -> Bool {
+        guard let browser else { return false }
+        return browser.extensionTabs(inSpace: spaceID).contains { browser.controller(for: $0.id) != nil }
+    }
+
+    func context(_ id: String, inSpace spaceID: UUID) -> WKWebExtensionContext? { hosts[spaceID]?.contexts[id] }
+
+    func existingHost(_ spaceID: UUID) -> ExtensionHost? { hosts[spaceID] }
 }

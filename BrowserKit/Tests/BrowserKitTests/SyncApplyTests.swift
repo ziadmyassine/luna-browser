@@ -189,6 +189,7 @@ struct SyncApplyTests {
         var local = try #require(try await store.tabs(inSpace: space.id, includeArchived: true).first)
         local.interactionState = Data([9])
         local.lastActiveAt = daysAgo(3)
+        local.keepAwake = .always
         try await store.upsert(local)
         // Read back: the column keeps milliseconds.
         local = try #require(try await store.tabs(inSpace: space.id, includeArchived: true).first)
@@ -199,6 +200,7 @@ struct SyncApplyTests {
         #expect(after.title == "Retitled")
         #expect(after.interactionState == Data([9]))
         #expect(after.lastActiveAt == local.lastActiveAt)
+        #expect(after.keepAwake == .always)
     }
 
     @Test func nothingReachesTheOutbox() async throws {

@@ -133,15 +133,17 @@ final class ControlApprovalCardTests: XCTestCase {
         XCTAssertEqual(size.width, long.contentWidth + ControlApprovalCardView.sideInsets, accuracy: 1)
     }
 
-    /// The working capsule's glass is the capsule's size, not the doubled
-    /// size a zero-sized start left it at.
-    func testCapsuleGlassFitsTheCapsule() throws {
+    /// The activity pill's glass is the pill's size, not the doubled size a
+    /// zero-sized start left it at.
+    func testPillGlassFitsThePill() throws {
         let surface = ControlSurfaceView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
-        surface.showWorking(.init(client: "Claude Code", appID: "claude-code", isPaused: false, isActing: true))
+        surface.showActivity([ControlActivity.Shown(
+            entry: ControlActivity.entry(for: .listTabs, agent: "a", client: "Claude Code", appID: "claude-code"),
+            name: "Main", working: true, front: .working
+        )]) { _, _ in }
         surface.layoutSubtreeIfNeeded()
-        let capsule = try XCTUnwrap(surface.capsule)
-        XCTAssertEqual(capsule.frame.midX, surface.bounds.midX, accuracy: 1, "the capsule is not centred")
-        let glass = try XCTUnwrap(capsule.subviews.first { $0 is GlassBackingView }, "the capsule has no glass")
-        XCTAssertEqual(glass.frame, capsule.bounds, "the glass reaches past the capsule")
+        let pill = try XCTUnwrap(surface.activityPills.first)
+        let glass = try XCTUnwrap(pill.subviews.first { $0 is GlassBackingView }, "the pill has no glass")
+        XCTAssertEqual(glass.frame, pill.bounds, "the glass reaches past the pill")
     }
 }

@@ -24,7 +24,7 @@ extension Tokens.Metric {
     static let findCountWidth: CGFloat = 72
 
     /// The capsule: the magnifier, the field, the count and three
-    /// `controlCircle`s, with `ControlWorkingCapsule`'s ends — a third of the
+    /// `controlCircle`s, with `ControlActivityPill`'s ends — a third of the
     /// height before the glyph, and after the last button the gap a 28 pt
     /// circle leaves in a 36 pt capsule. 340 pt.
     static let findBarWidth: CGFloat = capsuleHeight / 3 + glyphSize + chromeGap + findFieldText + chromeGap
