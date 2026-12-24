@@ -241,11 +241,9 @@ extension TabController: WKNavigationDelegate {
         // main frame's, and a document viewer's Download did nothing.
         let frame = download.originatingFrame
         guard download.isUserInitiated || frame.isMainFrame || Self.sameSite(frame.securityOrigin, as: webView.url) else {
-            download.cancel()
             warnOfBlockedDownload(in: webView)
-            if let request = download.originalRequest {
-                delegate?.tabController(self, didBlockDownload: request, from: frame.securityOrigin.host)
-            }
+            guard let delegate else { return download.cancel() }
+            delegate.tabController(self, didBlockDownload: download, from: frame.securityOrigin.host)
             return
         }
         delegate?.tabController(self, didStartDownload: download)

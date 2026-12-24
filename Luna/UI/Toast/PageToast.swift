@@ -279,7 +279,12 @@ struct PageToast: Equatable {
     /// a pop-up every few seconds would otherwise keep its toast down for good.
     @MainActor
     func show(in window: NSWindow? = nil, untilPutAway: Bool = false, keepsDeadline: Bool = false) {
-        Self.surface(in: window)?.showToast(self, dwells: !untilPutAway, keepsDeadline: keepsDeadline)
+        guard let surface = Self.surface(in: window) else {
+            // Nowhere to ask, and something is waiting to hear.
+            onUnanswered?()
+            return
+        }
+        surface.showToast(self, dwells: !untilPutAway, keepsDeadline: keepsDeadline)
     }
 
     /// Takes this toast back up, and only this one: a newer toast already

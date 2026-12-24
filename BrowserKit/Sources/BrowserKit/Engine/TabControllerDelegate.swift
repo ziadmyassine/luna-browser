@@ -27,8 +27,9 @@ public protocol TabControllerDelegate: AnyObject {
     func tabController(_ controller: TabController, didStartDownload download: WKDownload)
 
     /// A frame of another site tried to download with no click behind it, and
-    /// Luna stopped it (§15.4). `request` starts it after all, if the user says so.
-    func tabController(_ controller: TabController, didBlockDownload request: URLRequest, from host: String?)
+    /// Luna stopped it (§15.4). The receiver holds it for the user's answer or cancels
+    /// it, and owes it a delegate as in `didStartDownload`.
+    func tabController(_ controller: TabController, didBlockDownload download: WKDownload, from host: String?)
 
     /// A link ⌘-clicked or middle-clicked: a new tab beside this one, left
     /// behind it unless `inBackground` is false (⌘⇧, as Safari).
@@ -137,7 +138,9 @@ public protocol TabControllerDelegate: AnyObject {
 
 public extension TabControllerDelegate {
 
-    func tabController(_ controller: TabController, didBlockDownload request: URLRequest, from host: String?) {}
+    func tabController(_ controller: TabController, didBlockDownload download: WKDownload, from host: String?) {
+        download.cancel()
+    }
 
     @discardableResult
     func tabController(_ controller: TabController, wantsToOpenExternally url: URL) -> Bool { false }
