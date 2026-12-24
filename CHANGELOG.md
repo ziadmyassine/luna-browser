@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.11 — 2026-12-24
+
 ### 2026-12-24
 
 - **Download on "Download blocked" saves the file**: when Luna stops a download that a frame of another site started, pressing Download asked the page for the file again, and saved nothing when the page had already let go of it, as pages that make a file themselves do. Luna now holds the stopped download while the toast is up, so Download saves that same file. Nothing is written before you choose, and letting the toast go cancels it.
