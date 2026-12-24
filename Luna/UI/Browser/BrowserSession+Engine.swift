@@ -248,14 +248,14 @@ extension BrowserSession: TabControllerDelegate {
     }
 
     /// A blocked download says so, with the way to have it anyway.
-    func tabController(_ controller: TabController, didBlockDownload request: URLRequest, from host: String?) {
-        PageToast.downloadBlocked(host) { [weak self, weak controller] in
-            guard let self, let controller, let webView = controller.webView else { return }
-            webView.startDownload(using: request) { [weak self, weak controller] download in
-                guard let self, let controller else { return download.cancel() }
-                self.tabController(controller, didStartDownload: download)
-            }
-        }.show(in: controller.webView?.window)
+    func tabController(_ controller: TabController, didBlockDownload download: WKDownload, from host: String?) {
+        let blocked = BlockedDownload(download)
+        var toast = PageToast.downloadBlocked(host) { [weak self, weak controller] in
+            guard let self, let controller else { return blocked.refuse() }
+            blocked.allow { self.tabController(controller, didStartDownload: $0) }
+        }
+        toast.onUnanswered = { blocked.refuse() }
+        toast.show(in: controller.webView?.window)
     }
 
     func tabController(_ controller: TabController, didFailWith error: any Error) {
