@@ -46,6 +46,10 @@ in a release go under Unreleased, grouped by date.
 - **Tabs an agent opens or works in count toward the same limit**: a Luna Control agent waking or opening a tab used to add one more loaded page on top of yours. Its tabs now count like tabs you open, so the tab you used longest ago goes to sleep instead.
 - **Sleeping tabs use less memory**: a sleeping tab kept part of its page's state in memory. It now keeps only its address, history and title, as after a relaunch.
 
+### 2026-12-17
+
+- **Split view** (§10): two tabs side by side in one window. Drag a tab from the sidebar onto the page, choose Split with Current Tab in a tab's menu, or ⌥-click a link. Each pane has its own bar with back, the address, reload, Swap and Close. The split is one row in the sidebar, and it comes back after you quit and reopen Luna.
+
 ### 2026-12-14
 
 - **Send a link to Motrix or aria2**: turn on Settings › General › Download manager, pick Motrix or aria2, and paste the app's RPC secret (in Motrix: Settings › Advanced). Right-click a link and choose Send Link to Motrix: the app downloads it with the cookies of the Space you are in, and a toast says it was sent, or that the app isn't running. Luna only talks to the app on this Mac and sends nothing without the secret. A link that redirects is followed first, so the app gets the final address and only that site's cookies. Not offered in private windows.

@@ -51,6 +51,7 @@ extension TabListController {
                 emoji: { [weak self] in self?.beginPickingEmoji(group: group.id) }
             )
         }
+        if list.panes(at: row) != nil { return splitMenu(forRow: row) }
         guard let tab = list.tab(at: row) else { return nil }
         if markedTabIDs.count > 1, markedTabIDs.contains(tab.id) { return markedMenu() }
         guard let actions = menuActions?(tab.id) else { return nil }

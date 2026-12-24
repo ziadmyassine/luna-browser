@@ -21,9 +21,16 @@ extension TabController: WKNavigationDelegate {
     /// A link ⌘-clicked, or pressed with the middle button, is a new tab
     /// rather than this page going somewhere — `target="_blank"` included,
     /// which arrives here before `createWebViewWith`.
+    ///
+    /// ⌥ alone is §10.2's: the link opens in the other pane of a split, or
+    /// makes one, when the delegate can. Otherwise it is an ordinary click.
     private func openedInNewTab(_ action: WKNavigationAction, url: URL) -> Bool {
-        guard action.navigationType == .linkActivated,
-              action.modifierFlags.contains(.command) || action.buttonNumber == 2 else { return false }
+        guard action.navigationType == .linkActivated else { return false }
+        let modifiers = action.modifierFlags.intersection([.command, .option, .shift, .control])
+        if modifiers == .option, action.buttonNumber != 2 {
+            return delegate?.tabController(self, wantsToOpenBeside: url) ?? false
+        }
+        guard action.modifierFlags.contains(.command) || action.buttonNumber == 2 else { return false }
         delegate?.tabController(self, wantsToOpenInNewTab: url, inBackground: !action.modifierFlags.contains(.shift))
         return true
     }

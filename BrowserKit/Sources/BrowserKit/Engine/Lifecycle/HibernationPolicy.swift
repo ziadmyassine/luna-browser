@@ -73,18 +73,18 @@ public enum MemoryPressure: Sendable, Equatable {
 /// the side effects — snapshot, tear down, persist — live in the session.
 public struct HibernationPolicy: Sendable, Equatable {
 
-    /// The active tab plus the last N used. A sleeping tab reloads its page
-    /// from scratch when it is chosen again, which is the wait Chromium
-    /// browsers do not make anyone sit through. Six live tabs measured 808 MB
-    /// of footprint (docs/PERF.md), so eight is about 1.1 GB, well inside
-    /// §19.1's 3.5 GB.
+    /// The visible tabs plus the last N used. `BrowserSession.liveTabBudget`
+    /// passes 8. A sleeping tab reloads its page from scratch when it is
+    /// chosen again, which is the wait Chromium browsers do not make anyone
+    /// sit through. Six live tabs measured 808 MB of footprint (docs/PERF.md),
+    /// so eight is about 1.1 GB, well inside §19.1's 3.5 GB.
     public var liveBudget: Int
 
     /// How long a tab outside the budget must sit untouched before it loses its
     /// web view. Memory pressure ignores it.
     public var idleThreshold: TimeInterval
 
-    /// What a `.warning` keeps besides the active tab: the tabs one switch
+    /// What a `.warning` keeps besides the visible tabs: the tabs one switch
     /// away, so the system's first request for memory does not turn every
     /// tab switch into a reload.
     public var pressureBudget: Int
@@ -122,22 +122,23 @@ public struct HibernationPolicy: Sendable, Equatable {
     /// - Parameters:
     ///   - live: every tab that currently holds a web view.
     ///   - mru: tab ids, most recently used first (`BrowserSession.recentTabs`).
-    ///   - activeID: the selected tab. Kept whatever else is true of it.
+    ///   - visible: every tab on screen in any window, not only the front
+    ///     one's selection. Kept whatever else is true of them: a window
+    ///     behind the front one, or a split's other pane, is still being looked at.
     ///   - pressure: `.warning` shrinks the budget to `pressureBudget`;
-    ///     `.critical` collapses it to the active tab, because the alternative
+    ///     `.critical` collapses it to the visible tabs, because the alternative
     ///     is the system killing our WebContent processes for us.
     ///   - now: when a `.until` keep-awake is measured against.
     public func keepAlive(
         live: [TabActivity],
         mru: [UUID],
-        activeID: UUID?,
+        visible: Set<UUID>,
         pressure: MemoryPressure = .normal,
         now: Date = Date()
     ) -> Set<UUID> {
         // `mustStayOpen` survives memory pressure: stopping the music or
         // dropping a half-typed reply is a bug the user can see.
-        var keep = Set(live.filter(\.mustStayOpen).map(\.id))
-        if let activeID { keep.insert(activeID) }
+        var keep = Set(live.filter(\.mustStayOpen).map(\.id)).union(visible)
         // A paused song and a tab the user asked to keep awake both give way
         // to critical pressure: the alternative is macOS killing WebContent
         // processes itself, the kept tab's included, with no snapshot taken.
@@ -158,11 +159,11 @@ public struct HibernationPolicy: Sendable, Equatable {
     public func tabsToHibernate(
         live: [TabActivity],
         mru: [UUID],
-        activeID: UUID?,
+        visible: Set<UUID>,
         now: Date,
         pressure: MemoryPressure = .normal
     ) -> [UUID] {
-        let keep = keepAlive(live: live, mru: mru, activeID: activeID, pressure: pressure, now: now)
+        let keep = keepAlive(live: live, mru: mru, visible: visible, pressure: pressure, now: now)
         return live
             .filter { !keep.contains($0.id) }
             .filter { pressure != .normal || now.timeIntervalSince($0.lastActiveAt) >= idleThreshold }
@@ -170,15 +171,15 @@ public struct HibernationPolicy: Sendable, Equatable {
     }
 
     /// When the ordinary sweep will put this live tab to sleep if nothing
-    /// changes, never earlier than `now`; nil if it will not. Nil for the
-    /// active tab, an audible one, one with unsaved input, one holding Now
+    /// changes, never earlier than `now`; nil if it will not. Nil for a
+    /// visible tab, an audible one, one with unsaved input, one holding Now
     /// Playing, one kept awake for good or one inside the live budget. A
     /// `.until` keep-awake defers the date to its end.
     ///
     /// The sweep runs every 60 s with 30 s tolerance, so the tab goes up to
     /// 90 s after this. Memory pressure can take it sooner.
-    public func expectedSleep(of tab: TabActivity, mru: [UUID], activeID: UUID?, now: Date) -> Date? {
-        guard tab.id != activeID, !tab.mustStayOpen, !tab.holdsNowPlaying,
+    public func expectedSleep(of tab: TabActivity, mru: [UUID], visible: Set<UUID>, now: Date) -> Date? {
+        guard !visible.contains(tab.id), !tab.mustStayOpen, !tab.holdsNowPlaying,
               !mru.prefix(liveBudget).contains(tab.id)
         else { return nil }
         var sleep = tab.lastActiveAt.addingTimeInterval(idleThreshold)

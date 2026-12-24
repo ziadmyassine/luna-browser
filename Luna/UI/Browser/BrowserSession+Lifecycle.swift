@@ -213,7 +213,7 @@ final class TabLifecycle {
 
     private func expectedSleep(of id: UUID, now: Date) -> Date? {
         guard let session, let tab = liveActivity().first(where: { $0.id == id }) else { return nil }
-        return policy.expectedSleep(of: tab, mru: session.recentTabs, activeID: session.activeTabID, now: now)
+        return policy.expectedSleep(of: tab, mru: session.recentTabs, visible: session.visibleTabIDs, now: now)
     }
 
     func sweep(pressure: MemoryPressure, skipSnapshots: Bool = false) {
@@ -225,7 +225,7 @@ final class TabLifecycle {
         let doomed = policy.tabsToHibernate(
             live: live,
             mru: session.recentTabs,
-            activeID: session.activeTabID,
+            visible: session.visibleTabIDs,
             now: now,
             pressure: pressure
         )
@@ -476,7 +476,7 @@ extension TabLifecycle {
             session.allTabs(includeArchived: false),
             now: now,
             hours: Self.autoArchiveHours,
-            excluding: session.activeTabID,
+            excluding: session.visibleTabIDs,
             activity: activity
         )
         guard !doomed.isEmpty else { return }

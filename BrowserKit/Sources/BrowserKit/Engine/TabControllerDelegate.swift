@@ -35,6 +35,10 @@ public protocol TabControllerDelegate: AnyObject {
     /// behind it unless `inBackground` is false (⌘⇧, as Safari).
     func tabController(_ controller: TabController, wantsToOpenInNewTab url: URL, inBackground: Bool)
 
+    /// A link ⌥-clicked: beside this page, in a split (§10.2). False leaves it an
+    /// ordinary click, which loads here.
+    func tabController(_ controller: TabController, wantsToOpenBeside url: URL) -> Bool
+
     func tabController(_ controller: TabController, didFailWith error: Error)
 
     /// A non-web scheme (`mailto:`, `tel:`, an app's own). Return true if it was handed
@@ -148,6 +152,8 @@ public extension TabControllerDelegate {
     func tabController(_ controller: TabController, didUpdateFavicon png: Data?) {}
 
     func tabController(_ controller: TabController, wantsToOpenInNewTab url: URL, inBackground: Bool) {}
+
+    func tabController(_ controller: TabController, wantsToOpenBeside url: URL) -> Bool { false }
 
     func tabControllerDidRecoverFromProcessTermination(_ controller: TabController) {}
     func tabControllerDidReplaceWebView(_ controller: TabController) {}
