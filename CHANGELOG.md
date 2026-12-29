@@ -5,6 +5,8 @@ in a release go under Unreleased, grouped by date.
 
 ## Unreleased
 
+## 0.4.12 — 2026-12-29
+
 ### 2026-12-29
 
 - **Extensions no longer ask for every site you visit**: an extension that lists all websites as optional, as Docta and Darkroom do, showed "wants more access" for sites the page itself was loading, such as addons-pa.clients6.google.com in Google Docs. Luna now asks only when the extension itself requests access, as Chrome does.
