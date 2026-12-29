@@ -301,7 +301,7 @@ action updates). Where it settles something §3 left open:
   the app's to make.
 - **Enabling in another Space** carries over the answers given at install.
 - **Runtime prompts** deny until `ExtensionUI` exists; answers it gives are
-  stored, URL grants excepted.
+  stored. WebKit's per-URL prompt is refused unasked, as in Search.
 - Not yet exercised by a test: background recovery, and the options page
   opened as a tab.
 

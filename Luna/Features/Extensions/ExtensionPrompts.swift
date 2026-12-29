@@ -77,8 +77,6 @@ enum ExtensionAccessPrompt {
             ExtensionPermissionText.lines(permissions: items, hostPatterns: [])
         case .matchPatterns:
             ExtensionPermissionText.sites(items).map { [$0] } ?? []
-        case .urls:
-            [String(localized: "Read and change your data on \(items.compactMap { URL(string: $0)?.host() }.joined(separator: ", "))")]
         }
         let described = lines.isEmpty ? items : lines
         alert.informativeText = String(localized: "It is asking to:") + "\n" + described.map { "• \($0)" }.joined(separator: "\n")
