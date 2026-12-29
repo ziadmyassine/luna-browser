@@ -46,6 +46,7 @@ extension TabListController: NSTableViewDelegate {
         }
         // Empty: what fills it is the folder's plate, behind every row.
         if case .groupEnd = list[row] { return NSView() }
+        if let split = splitRow(forRow: row) { return split }
         let view = tableView.makeView(withIdentifier: SidebarRowView.reuseIdentifier, owner: self)
             as? SidebarRowView ?? SidebarRowView()
         view.configure(content(for: row))
@@ -90,6 +91,9 @@ extension TabListController: NSTableViewDelegate {
     func tableViewSelectionDidChange(_ notification: Notification) {
         movePills()
         guard !isApplyingSelection, case let .tab(id)? = list[table.selectedRow] else { return }
+        // A split's row selected with one of its panes already on screen: the
+        // press on that pane has focused it, and the row's own tab is not it.
+        if let panes = list.panes(at: table.selectedRow), panes.contains(where: { $0.id == activeTabID }) { return }
         onActivateTab?(id)
     }
 

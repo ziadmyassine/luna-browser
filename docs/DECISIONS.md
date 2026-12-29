@@ -86,6 +86,14 @@ Sixteen questions, answered in one sitting. **Where this log contradicts an olde
 | **Dia importer first** (§23.2) | Martin's daily browser, so it is both the priority importer and where dogfooding data comes from. |
 | **Cadence: one milestone at a time, autonomous within it** | Return at milestone boundaries and at any blocker, with something runnable and the spike results written down. |
 
+#### Split view (2026-12-14, plan: `docs/SPLIT-VIEW-PLAN.md`)
+
+| Decision | Consequence |
+|---|---|
+| **A split is one joined sidebar row** | Each half is a pane's favicon and title. Move, pin, close and Move to Space act on the whole split. Supersedes the "Split" decline in `TabMenu.swift` and `UI-SPEC.md` §3.4a. |
+| **Each pane gets its own bar** | Each pane has its own back/forward, URL and reload. `activeTabID` still names the focused pane, so find, zoom, ⌘L and Luna Control target it. |
+| **First release is 2 panes** | Phases 1–5 close #65–#68. Up to 4 panes, grid and linked panes (#64, #180) come after. |
+
 #### Memory (2026-12-18)
 
 | Decision | Consequence |

@@ -66,9 +66,11 @@ final class SidebarViewController: NSViewController, WindowScoped {
 
     /// §3.2b: the pill and §3.1's buttons have moved onto the page. The 52 pt
     /// row stays — it keeps the traffic lights' corner clear.
-    func setSearchBarOnPage(_ onPage: Bool) {
+    /// - Parameter showsPill: false while the page is a split, whose panes'
+    ///   bars each show their own address (§10).
+    func setSearchBarOnPage(_ onPage: Bool, showsPill: Bool = true) {
         controlRow.showsButtons = !onPage
-        pill.isHidden = onPage
+        pill.isHidden = onPage || !showsPill
         view.needsLayout = true
     }
 
@@ -246,7 +248,8 @@ final class SidebarViewController: NSViewController, WindowScoped {
         // §3.4b: the two tiers arrive already arranged — `TabList` owns the
         // order, including where a group stands among the loose tabs, so the
         // column has no arrangement of its own to disagree with it.
-        list.peekingTabIDs = session.folderPeeks
+        // §10.3: a split is one row, so the list is told which tabs go together.
+        (list.peekingTabIDs, list.splitPanes) = (session.folderPeeks, session.splits.filter { $0.spaceID == activeSpaceID }.map(\.tabIDs))
         list.show(
             saved: folders,
             today: session.slots(inTier: .today),

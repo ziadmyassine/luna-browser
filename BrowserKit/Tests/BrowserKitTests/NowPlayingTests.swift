@@ -25,15 +25,15 @@ struct NowPlayingTests {
 
     @Test func thePausedTabThatLastPlayedIsNotPutToSleep() {
         let (live, ids) = tabs()
-        let doomed = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)
+        let doomed = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now)
         #expect(doomed == [ids[1]])
     }
 
     @Test func itOutlastsAMemoryWarningButNotACriticalOne() {
         let (live, ids) = tabs()
-        let warned = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .warning)
+        let warned = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now, pressure: .warning)
         #expect(!warned.contains(ids[2]))
-        let critical = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .critical)
+        let critical = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now, pressure: .critical)
         #expect(critical.contains(ids[2]))
     }
 

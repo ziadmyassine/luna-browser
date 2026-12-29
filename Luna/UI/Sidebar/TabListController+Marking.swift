@@ -41,6 +41,7 @@ extension TabListController {
     /// rest of it — every marked tab, when this is one of them — and a press
     /// that was only a click lets the marks go.
     func press(tab id: UUID, row: Int, event: NSEvent) {
+        tabBeforePress = activeTabID == id ? nil : activeTabID
         if !markedTabIDs.contains(id) { clearMarks() }
         table.selectRowIndexes([row], byExtendingSelection: false)
         if onTabPress?(row, event) != true { clearMarks() }
@@ -48,7 +49,11 @@ extension TabListController {
 
     /// Delete on the list: the selected tab, or every marked one.
     func closeSelected() -> Bool {
-        guard case let .tab(id)? = list[table.selectedRow] else { return false }
+        guard case var .tab(id)? = list[table.selectedRow] else { return false }
+        // On a split's row, the pane on screen, as `⌘W` closes.
+        if let active = activeTabID, list.panes(at: table.selectedRow)?.contains(where: { $0.id == active }) == true {
+            id = active
+        }
         if markedTabIDs.count > 1 {
             manyMenuActions?(markedInOrder)?.close()
         } else {

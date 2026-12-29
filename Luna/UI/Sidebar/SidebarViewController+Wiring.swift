@@ -96,6 +96,17 @@ extension SidebarViewController {
         list.allowsPinning = session.allowsPinning
         list.icons = session.icons
         list.onActivateTab = { [weak self] id in self?.activateTab(id) }
+        // §10.3: a press on half a split row focuses that half's pane, which
+        // selecting its tab is.
+        list.onSelectPane = { [weak self] id in self?.activateTab(id) }
+        list.onSplitWithCurrent = { [weak self] id in
+            guard let self else { return }
+            session.splitWithCurrent(id, inWindow: windowID)
+        }
+        list.splitMenuActions = { [weak self] id in
+            guard let self, let split = session.split(containing: id) else { return nil }
+            return session.splitMenuActions(for: split.id)
+        }
         list.onCloseTab = { [weak self] id in self?.session.closeTab(id) }
         // §9.1, not a blank tab. The Command Bar opens in `.newTab` — so what
         // it lands on is a new tab — and closing it without choosing leaves

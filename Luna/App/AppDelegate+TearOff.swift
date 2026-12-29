@@ -11,7 +11,8 @@
 //  nothing took it — its own window's page, the desktop — it is a new window,
 //  standing where the hand let go and showing the same live page, not a
 //  reload of it. Taken by another app, it was a link, and nothing here
-//  changes.
+//  changes. Over an outer third of its own window's page, it makes a split
+//  with the page it was torn from beside (§10.2, `SplitDropZone`).
 //
 
 import AppKit
@@ -37,8 +38,17 @@ extension AppDelegate {
         guard let tab = source.session.tab(request.tabID), let frame = source.controller.window?.frame else { return }
         // Measured from the window's top-left, the corner a window is placed by.
         let grab = NSRect(x: request.press.x, y: frame.height - request.press.y, width: frame.width, height: frame.height)
-        TabTearOff.begin(tab, as: request) { [weak self, weak source] landing, point in
+        // The press selected the tab it lifted. Out of the list, the page goes
+        // back to the one it was showing, which is what a drop on its edge
+        // splits with.
+        if let beside = request.beside, source.session.canSplit(request.tabID, withCurrent: beside) {
+            source.session.activateTab(beside, inWindow: source.id)
+        }
+        TabTearOff.begin(tab, as: request) { [weak source] point in
+            source?.hoverSplitDrop(request.tabID, atScreen: point)
+        } ended: { [weak self, weak source] landing, point in
             guard let self, let source else { return }
+            source.hoverSplitDrop(request.tabID, atScreen: nil)
             land(request, from: source, landing: landing, at: point, grab: grab)
         }
     }
@@ -56,6 +66,7 @@ extension AppDelegate {
             // else in its own window — over the page — it has left the list,
             // and it is a window of its own, as it is anywhere else.
             guard isClearOfItsList(request, at: point, in: source) else { return }
+            if source.dropSplit(request.tabID, atScreen: point) { return }
             openWindow(showing: request.tabID, from: source, at: point, grab: grab)
         case let .window(number):
             // Over a window on another session — a §5.6 one, Settings — it

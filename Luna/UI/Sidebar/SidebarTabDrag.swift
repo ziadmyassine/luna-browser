@@ -44,12 +44,16 @@ private enum SidebarCargo: Equatable {
     /// Marked tabs (`TabListController+Marking.swift`), in row order, carried
     /// as `lead`, the one pressed.
     case tabs(lead: UUID, all: [UUID])
+    /// §10.3: a split's row, carried as the tab it is keyed on, its other
+    /// panes with it. It lands in the list only — a split is neither a tile
+    /// nor something a Space dot takes whole; its menu moves it to a Space.
+    case split(lead: UUID, all: [UUID])
 
     var id: UUID {
         switch self {
         case let .tab(id, _): id
         case let .group(group): group.id
-        case let .tabs(lead, _): lead
+        case let .tabs(lead, _), let .split(lead, _): lead
         }
     }
 
@@ -58,7 +62,7 @@ private enum SidebarCargo: Equatable {
         switch self {
         case .tab: []
         case let .group(group): [group.id]
-        case let .tabs(lead, all): Set(all).subtracting([lead])
+        case let .tabs(lead, all), let .split(lead, all): Set(all).subtracting([lead])
         }
     }
 
@@ -73,8 +77,10 @@ private enum SidebarCargo: Equatable {
     /// offered while a group is in the air: a target that lights up and then
     /// refuses the drop is worse than one that never lights up.
     var mayLeaveTheList: Bool {
-        guard case .group = self else { return true }
-        return false
+        switch self {
+        case .group, .split: false
+        case .tab, .tabs: true
+        }
     }
 }
 
@@ -150,6 +156,8 @@ final class SidebarTabDragController {
         let content = list.content(for: row)
         if let group = list.list.group(at: row) {
             return track(cargo: .group(group), content: content, origin: origin, event: event)
+        } else if let tab = list.list.tab(at: row), let panes = list.list.panes(at: row) {
+            return track(cargo: .split(lead: tab.id, all: panes.map(\.id)), content: content, origin: origin, event: event)
         } else if let tab = list.list.tab(at: row) {
             let marked = list.markedInOrder
             let cargo: SidebarCargo = marked.count > 1 && marked.contains(tab.id)
@@ -263,7 +271,7 @@ final class SidebarTabDragController {
 
     private func row(of cargo: SidebarCargo) -> Int? {
         switch cargo {
-        case let .tab(id, _), let .tabs(id, _): list.list.row(of: id)
+        case let .tab(id, _), let .tabs(id, _), let .split(id, _): list.list.row(of: id)
         case let .group(group): list.list.row(ofGroup: group.id)
         }
     }
@@ -480,7 +488,7 @@ extension SidebarTabDragController {
                 index -= 1
             }
             onDropGroup?(group.id, destination.kind, index)
-        case let (.tabs(lead, all), .list(row, destination)?):
+        case let (.tabs(lead, all), .list(row, destination)?), let (.split(lead, all), .list(row, destination)?):
             var landed = destination
             if let from = list.list.currentIndex(of: lead, in: destination), from < landed.index {
                 landed.index -= 1
@@ -488,7 +496,7 @@ extension SidebarTabDragController {
             onDropTabs?(all, .list(row: row, destination: landed))
         case let (.tabs(_, all), landing?):
             onDropTabs?(all, landing)
-        case (.group, .essentials?), (.group, .space?), (_, nil):
+        case (.group, .essentials?), (.group, .space?), (.split, .essentials?), (.split, .space?), (_, nil):
             break
         }
     }
@@ -520,7 +528,8 @@ extension SidebarTabDragController {
         let point = host.convert(tornOff.locationInWindow, from: nil)
         let held = NSRect(origin: NSPoint(x: point.x - grip.minX, y: point.y - grip.minY), size: grip.size)
         onTearOff?(TabTearOff.Request(
-            tabID: id, content: content, view: host, frame: held, axis: .vertical, press: press.locationInWindow, event: tornOff
+            tabID: id, content: content, view: host, frame: held, axis: .vertical, press: press.locationInWindow, event: tornOff,
+            beside: list.tabBeforePress
         ))
     }
 }

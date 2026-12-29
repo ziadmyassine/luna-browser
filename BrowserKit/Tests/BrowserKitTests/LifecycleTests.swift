@@ -34,7 +34,7 @@ struct HibernationPolicyTests {
     @Test("the active tab and the last three stay awake; the rest go")
     func keepsActivePlusThree() {
         let (ids, live) = scenario()
-        let doomed = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)
+        let doomed = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now)
         #expect(Set(doomed) == Set(ids[4...]))
     }
 
@@ -42,22 +42,22 @@ struct HibernationPolicyTests {
     @Test("a tab inside the budget is never hibernated for being idle")
     func budgetBeatsIdle() {
         let (ids, live) = scenario(count: 4, idle: 60 * 60 * 24)
-        #expect(policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now).isEmpty)
+        #expect(policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now).isEmpty)
     }
 
     @Test("a tab outside the budget survives until the idle threshold")
     func waitsOutTheIdleThreshold() {
         let (ids, live) = scenario(idle: 299)
-        #expect(policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now).isEmpty)
+        #expect(policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now).isEmpty)
 
         let (lateIDs, lateLive) = scenario(idle: 301)
-        #expect(policy.tabsToHibernate(live: lateLive, mru: lateIDs, activeID: lateIDs[0], now: now).count == 2)
+        #expect(policy.tabsToHibernate(live: lateLive, mru: lateIDs, visible: [lateIDs[0]], now: now).count == 2)
     }
 
     @Test("audible tabs and tabs with unsaved input are exempt")
     func exemptions() {
         let (ids, live) = scenario(audible: [5], dirty: [4])
-        #expect(policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now).isEmpty)
+        #expect(policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now).isEmpty)
     }
 
     /// Critical pressure collapses the budget to the active tab — but never
@@ -66,7 +66,7 @@ struct HibernationPolicyTests {
     func memoryPressure() {
         let (ids, live) = scenario(audible: [5], dirty: [4])
         let doomed = policy.tabsToHibernate(
-            live: live, mru: ids, activeID: ids[0], now: now, pressure: .critical
+            live: live, mru: ids, visible: [ids[0]], now: now, pressure: .critical
         )
         #expect(Set(doomed) == Set(ids[1...3]))
     }
@@ -77,7 +77,7 @@ struct HibernationPolicyTests {
     func memoryWarning() {
         let (ids, live) = scenario(idle: 0)
         let doomed = policy.tabsToHibernate(
-            live: live, mru: ids, activeID: ids[0], now: now, pressure: .warning
+            live: live, mru: ids, visible: [ids[0]], now: now, pressure: .warning
         )
         #expect(Set(doomed) == Set(ids[2...]))
     }
@@ -87,16 +87,27 @@ struct HibernationPolicyTests {
     func memoryPressureIgnoresIdle() {
         let (ids, live) = scenario(idle: 0)
         let doomed = policy.tabsToHibernate(
-            live: live, mru: ids, activeID: ids[0], now: now, pressure: .critical
+            live: live, mru: ids, visible: [ids[0]], now: now, pressure: .critical
         )
         #expect(doomed.count == 5)
+    }
+
+    /// Every tab on screen stays, however cold and whatever the pressure: a window
+    /// behind the front one, or a second split pane, is still being looked at.
+    @Test("every visible tab survives critical memory pressure")
+    func visibleTabsSurvivePressure() {
+        let (ids, live) = scenario()
+        let doomed = policy.tabsToHibernate(
+            live: live, mru: [], visible: [ids[0], ids[5]], now: now, pressure: .critical
+        )
+        #expect(Set(doomed) == Set(ids[1...4]))
     }
 
     /// A popup adopted mid-session is live without ever reaching the MRU list.
     @Test("a live tab missing from the MRU list is still a candidate")
     func unknownTabIsHibernated() {
         let (ids, live) = scenario(count: 2)
-        let doomed = policy.tabsToHibernate(live: live, mru: [ids[0]], activeID: ids[0], now: now)
+        let doomed = policy.tabsToHibernate(live: live, mru: [ids[0]], visible: [ids[0]], now: now)
         #expect(doomed == [ids[1]])
     }
 
@@ -117,9 +128,9 @@ struct HibernationPolicyTests {
     func adaptiveSweep() {
         let (ids, live) = scenario(count: 4, idle: 6 * 60)
         let tight = HibernationPolicy.profile(after: .warning)
-        #expect(tight.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now) == [ids[3]])
+        #expect(tight.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now) == [ids[3]])
         let relaxed = HibernationPolicy.profile(after: .normal)
-        #expect(relaxed.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now).isEmpty)
+        #expect(relaxed.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now).isEmpty)
     }
 
     // MARK: - Keep awake
@@ -129,11 +140,11 @@ struct HibernationPolicyTests {
         var (ids, live) = scenario()
         live[5].keepAwake = .always
         live[4].keepAwake = .until(now.addingTimeInterval(60))
-        let normal = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)
+        let normal = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now)
         #expect(normal.isEmpty)
-        let warning = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .warning)
+        let warning = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now, pressure: .warning)
         #expect(Set(warning) == Set(ids[2...3]))
-        let critical = policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now, pressure: .critical)
+        let critical = policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now, pressure: .critical)
         #expect(Set(critical) == Set(ids[1...]))
     }
 
@@ -141,7 +152,7 @@ struct HibernationPolicyTests {
     func keepAwakeExpires() {
         var (ids, live) = scenario()
         live[5].keepAwake = .until(now.addingTimeInterval(-1))
-        #expect(Set(policy.tabsToHibernate(live: live, mru: ids, activeID: ids[0], now: now)) == Set(ids[4...]))
+        #expect(Set(policy.tabsToHibernate(live: live, mru: ids, visible: [ids[0]], now: now)) == Set(ids[4...]))
     }
 
     // MARK: - Expected sleep
@@ -150,7 +161,7 @@ struct HibernationPolicyTests {
     func expectedSleepNil() {
         var (ids, live) = scenario(audible: [4], dirty: [5])
         func sleep(_ index: Int) -> Date? {
-            policy.expectedSleep(of: live[index], mru: ids, activeID: ids[0], now: now)
+            policy.expectedSleep(of: live[index], mru: ids, visible: [ids[0]], now: now)
         }
         #expect(sleep(0) == nil, "active")
         #expect(sleep(2) == nil, "inside the budget")
@@ -167,18 +178,18 @@ struct HibernationPolicyTests {
     @Test("an idle tab outside the budget sleeps at the threshold, or at once if it is past it")
     func expectedSleepDate() {
         let (ids, live) = scenario(idle: 60)
-        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(240))
+        #expect(policy.expectedSleep(of: live[5], mru: ids, visible: [ids[0]], now: now) == now.addingTimeInterval(240))
         let (lateIDs, lateLive) = scenario(idle: 600)
-        #expect(policy.expectedSleep(of: lateLive[5], mru: lateIDs, activeID: lateIDs[0], now: now) == now)
+        #expect(policy.expectedSleep(of: lateLive[5], mru: lateIDs, visible: [lateIDs[0]], now: now) == now)
     }
 
     @Test("a keep-awake with an end sleeps at whichever is later: the end or the threshold")
     func expectedSleepAfterKeepAwake() {
         var (ids, live) = scenario(idle: 60)
         live[5].keepAwake = .until(now.addingTimeInterval(3600))
-        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(3600))
+        #expect(policy.expectedSleep(of: live[5], mru: ids, visible: [ids[0]], now: now) == now.addingTimeInterval(3600))
         live[5].keepAwake = .until(now.addingTimeInterval(10))
-        #expect(policy.expectedSleep(of: live[5], mru: ids, activeID: ids[0], now: now) == now.addingTimeInterval(240))
+        #expect(policy.expectedSleep(of: live[5], mru: ids, visible: [ids[0]], now: now) == now.addingTimeInterval(240))
     }
 }
 
@@ -222,7 +233,7 @@ struct AutoArchiveTests {
     func activeAndAlreadyArchivedAreSkipped() {
         let active = tab(.today, hoursIdle: 99)
         let gone = tab(.today, hoursIdle: 99, archivedAt: now)
-        #expect(AutoArchive.idleTabs([active, gone], now: now, hours: 12, excluding: active.id).isEmpty)
+        #expect(AutoArchive.idleTabs([active, gone], now: now, hours: 12, excluding: [active.id]).isEmpty)
     }
 
     /// The shelf is itself `luna://history`, so without this exemption glancing

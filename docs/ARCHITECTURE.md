@@ -33,7 +33,8 @@ Not built without asking first:
 Luna/                    the app (AppKit)
 ├── App/                 AppDelegate and its extensions, Info.plist, menus, URL handling
 ├── UI/                  the chrome: Window, Sidebar, TopBar, Browser (session and page bar),
-│                        CommandBar, History, Popout, Passwords, Toast, TabSwitcher, Quit…
+│                        Split (split view), CommandBar, History, Popout, Passwords, Toast,
+│                        TabSwitcher, Quit…
 ├── Features/            Settings, Extensions, Downloads, Import, Sync, SafariFavorites,
 │                        Control (Luna Control), Search, InternalPages, Updates, Onboarding…
 ├── Design/              tokens (colours, metrics, motion), Liquid Glass, icons

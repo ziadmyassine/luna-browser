@@ -44,6 +44,13 @@ extension BrowserSession {
         return focus.tabBySpace[focus.spaceID]
     }
 
+    /// Every tab some window has on screen: what §19.2's sweep may never put to
+    /// sleep. Not just `activeTabID`, which is the front window's — a window
+    /// behind it is still being looked at, and so is every pane of a split.
+    var visibleTabIDs: Set<UUID> {
+        windowFocus.keys.reduce(into: []) { $0.formUnion(visibleTabIDs(inWindow: $1)) }
+    }
+
     /// Every tab in the Space `window` is showing, in the order §3.4 draws.
     func tabs(inWindow window: UUID) -> [Tab] { list[activeSpaceID(inWindow: window)] }
 
@@ -144,11 +151,15 @@ extension BrowserSession {
     /// The tab stays in every window's list. The list is the Space's, and
     /// every window onto the Space draws the same one (§22.6); what moves is
     /// which window is showing the page.
+    ///
+    /// A pane leaves its split first (§10), since a split shows in one window as a
+    /// whole, and a window that had it focused moves to the pane left behind.
     func showTab(_ id: UUID, onlyInWindow window: UUID) {
         guard let tab = list.tab(id) else { return }
+        let partner = releaseFromSplit(id)
         let others = windowFocus.filter { $0.key != window && $0.value.tabBySpace[tab.spaceID] == id }.keys
         if !others.isEmpty {
-            let next = rowBelow(id, in: tab.spaceID)
+            let next = partner ?? rowBelow(id, in: tab.spaceID)
             for other in others { windowFocus[other]?.tabBySpace[tab.spaceID] = next }
             next.map(showUnderFoldedFolder)
         }

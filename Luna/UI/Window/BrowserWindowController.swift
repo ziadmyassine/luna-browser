@@ -20,7 +20,8 @@ import WebKit
 @MainActor
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
-    private let card = ContentCardView()
+    /// Internal for §10.2's drop placeholder, which stands on the page.
+    let card = ContentCardView()
     /// Luna Control's layer over the page: an agent's question, the capsule
     /// on a page it is working on, and its pointer.
     let controlSurface = ControlSurfaceView()

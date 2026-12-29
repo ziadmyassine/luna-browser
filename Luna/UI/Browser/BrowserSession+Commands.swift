@@ -217,7 +217,7 @@ extension BrowserSession {
             allTabs(includeArchived: false),
             now: Date(),
             hours: TabLifecycle.autoArchiveHours,
-            excluding: activeTabID,
+            excluding: visibleTabIDs,
             activity: TabLifecycle.liveActivity(in: self)
         )
     }

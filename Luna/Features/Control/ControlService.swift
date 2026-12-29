@@ -291,6 +291,7 @@ final class ControlService {
             for tab in tabs {
                 var line = "  [\(number(tab.id))] \(tab.customTitle ?? tab.title) — \(tab.url.absoluteString)"
                 if tab.id == front { line += " (in front)" }
+                line += splitNote(for: tab, in: session)
                 line += folderNote(for: tab, yours: yours, in: session)
                 lines.append(line)
             }
