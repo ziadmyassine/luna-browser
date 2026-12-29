@@ -44,9 +44,9 @@ public protocol ExtensionUI: AnyObject {
     func promptForAccess(_ prompt: ExtensionPermissionPrompt) async -> Set<String>
 }
 
-/// A runtime request: permission names, match patterns or URLs, never mixed.
+/// A runtime request: permission names or match patterns, never mixed.
 public struct ExtensionPermissionPrompt: Sendable {
-    public enum Kind: Sendable { case permissions, matchPatterns, urls }
+    public enum Kind: Sendable { case permissions, matchPatterns }
 
     public let kind: Kind
     public let items: Set<String>

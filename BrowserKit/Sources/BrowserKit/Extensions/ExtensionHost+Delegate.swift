@@ -101,6 +101,10 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
     }
 
+    /// Refused unasked. `permissions.request` never comes this way: WebKit asks
+    /// here about pages' own loads and tabs an extension touches, optional
+    /// sites included, so an extension with `https://*/*` optional put every
+    /// site in front of the user. Chrome never asks there (§2, Search).
     public func webExtensionController(
         _ controller: WKWebExtensionController,
         promptForPermissionToAccess urls: Set<URL>,
@@ -108,16 +112,12 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         for extensionContext: WKWebExtensionContext,
         completionHandler: @escaping (Set<URL>, Date?) -> Void
     ) {
-        prompt(.urls, Set(urls.map(\.absoluteString)), tab, extensionContext) { allowed in
-            completionHandler(urls.filter { allowed.contains($0.absoluteString) }, nil)
-        }
+        completionHandler([], nil)
     }
 
-    /// With no UI, nothing more is granted: WebKit asks Safari-style with
-    /// nobody having touched anything, and Chrome never asks there (§2, Search).
-    /// Nor does Chrome ask for what the manifest leaves out, so that is refused
-    /// unasked. An answer the user did give is remembered — URLs excepted,
-    /// which are one-off by nature.
+    /// With no UI, nothing more is granted. Chrome does not ask for what the
+    /// manifest leaves out, so that is refused unasked. An answer the user did
+    /// give is remembered.
     private func prompt(
         _ kind: ExtensionPermissionPrompt.Kind,
         _ asked: Set<String>,
@@ -134,7 +134,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         Task {
             let allowed = await ui.promptForAccess(request).intersection(items)
             answer(allowed)
-            guard kind != .urls, var grants = loaded[id]?.grants else { return }
+            guard var grants = loaded[id]?.grants else { return }
             let refused = items.subtracting(allowed)
             if kind == .permissions {
                 grants.grantedPermissions.formUnion(allowed)
@@ -258,9 +258,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
 
 extension WKWebExtension {
 
-    /// The part of a prompt this manifest names. WebKit asks for any host an
-    /// extension's requests touch, which put a page's third-party hosts in
-    /// front of the user as if the extension had asked for them.
+    /// The part of a prompt this manifest names, required or optional.
     func declared(_ items: Set<String>, as kind: ExtensionPermissionPrompt.Kind) -> Set<String> {
         let patterns = requestedPermissionMatchPatterns.union(optionalPermissionMatchPatterns)
         switch kind {
@@ -271,9 +269,6 @@ extension WKWebExtension {
                 guard let asked = try? MatchPattern(string: item) else { return false }
                 return patterns.contains { $0.matches(asked) }
             }
-        case .urls:
-            let hosts = patterns.union(allRequestedMatchPatterns)
-            return items.filter { item in hosts.contains { $0.matches(URL(string: item)) } }
         }
     }
 }

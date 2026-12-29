@@ -28,16 +28,48 @@ struct ExtensionHostTests {
         #expect(context.permissionStatus(for: pattern) != .grantedExplicitly)
     }
 
-    /// Chrome grants only what a manifest names, and never asks for the rest;
-    /// WebKit asks for any host an extension touches, so a page's third-party
-    /// requests reached the user as prompts the extension never made.
+    /// Chrome grants only what a manifest names, and never asks for the rest.
     @Test func asksOnlyForWhatTheManifestDeclares() async throws {
         let fixture = try await WKWebExtension(resourceBaseURL: Self.fixture)
 
         #expect(fixture.declared(["storage", "webRequest"], as: .permissions) == ["storage"])
         #expect(fixture.declared(["https://example.com/*", "https://flagsapi.com/*"], as: .matchPatterns) == ["https://example.com/*"])
-        #expect(fixture.declared(["https://example.com/a", "https://flagsapi.com/b"], as: .urls) == ["https://example.com/a"])
-        #expect(fixture.declared(["https://api.introdb.app/"], as: .urls).isEmpty)
+    }
+
+    /// WebKit asks about the address of anything a page loads that an optional
+    /// pattern covers, so an extension with `https://*/*` optional asked about
+    /// every site. `permissions.request` comes as patterns, and still asks.
+    @Test func asksForOptionalSitesOnlyWhenTheExtensionRequestsThem() async throws {
+        let folder = temporaryDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"""
+        {"manifest_version": 3, "name": "Optional", "version": "1.0",
+         "host_permissions": ["https://example.com/*"], "optional_host_permissions": ["https://*/*"]}
+        """#.utf8).write(to: folder.appending(path: "manifest.json"))
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        let dataStore = WKWebsiteDataStore(forIdentifier: UUID())
+        defer { Self.remove(dataStore) }
+        let host = ExtensionHost(spaceID: UUID(), dataStore: dataStore)
+        let ui = AgreeingUI()
+        host.ui = ui
+
+        let url = try #require(URL(string: "https://addons-pa.clients6.google.com/v1"))
+        let urls = await withCheckedContinuation { done in
+            host.webExtensionController(host.controller, promptForPermissionToAccess: [url], in: nil, for: context) { allowed, _ in
+                done.resume(returning: allowed)
+            }
+        }
+        #expect(urls.isEmpty)
+        #expect(ui.asked.isEmpty, "a page's own request reached the user as a prompt")
+
+        let pattern = try WKWebExtension.MatchPattern(string: "https://*/*")
+        let allowed = await withCheckedContinuation { done in
+            host.webExtensionController(host.controller, promptForPermissionMatchPatterns: [pattern], in: nil, for: context) { allowed, _ in
+                done.resume(returning: allowed.map(\.string))
+            }
+        }
+        #expect(allowed == ["https://*/*"])
+        #expect(ui.asked == [["https://*/*"]])
     }
 
     @Test func installsRunsAndComesBackAfterARelaunch() async throws {
@@ -320,5 +352,19 @@ private final class ShownSpacesBrowser: ExtensionBrowser {
     func loadURL(_ url: URL, inTab id: UUID) {}
     func openExtensionTab(url: URL?, inSpace space: UUID, configuration: WKWebViewConfiguration?, activate: Bool) -> UUID? {
         nil
+    }
+}
+
+/// Says yes to everything, and keeps what it was asked.
+@MainActor
+private final class AgreeingUI: ExtensionUI {
+    var asked: [Set<String>] = []
+    func extensionActionDidUpdate(_ action: WKWebExtension.Action, extensionID: String, spaceID: UUID) {}
+    func extensionsDidLoad(inSpace spaceID: UUID) {}
+    func presentPopup(for action: WKWebExtension.Action, extensionID: String, spaceID: UUID) throws {}
+    func shownPopup(extensionID: String, spaceID: UUID) -> WKWebExtension.Action? { nil }
+    func promptForAccess(_ prompt: ExtensionPermissionPrompt) async -> Set<String> {
+        asked.append(prompt.items)
+        return prompt.items
     }
 }
